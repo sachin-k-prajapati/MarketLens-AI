@@ -154,6 +154,21 @@ def test_ledger(db, monkeypatch):
             assert row["generated"] < row["resolved"]
 
 
+@pytest.mark.parametrize("hour, minute, expected", [(0, 1, 8), (3, 45, 0)])
+def test_issue_window(db, monkeypatch, hour, minute, expected):
+    # Start a separate symbol with a previous-day cutoff. 03:45 UTC is 09:15 IST.
+    monkeypatch.setattr(
+        jobs, "now", lambda: datetime(2026, 12, 29, hour, minute, tzinfo=timezone.utc)
+    )
+    jobs.update("INFY", Demo(), db)
+    jobs.update("INFY", Demo(), db)
+    with transaction() as conn:
+        count = sql(
+            conn, "SELECT COUNT(*) n FROM forecasts WHERE symbol='INFY'"
+        ).fetchone()["n"]
+    assert count == expected
+
+
 def test_rollback(db):
     with pytest.raises(RuntimeError), transaction(write=True) as conn:
         sql(conn, "INSERT INTO stocks VALUES ('BAD','bad','demo')")

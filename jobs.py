@@ -1,7 +1,7 @@
 """CLI only. Each stock is updated atomically, with a database lock across writers."""
 
 import argparse
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import json
 import os
@@ -105,47 +105,20 @@ def publish(db, symbol, bars, provider, artifacts):
     for h in HORIZONS:
         artifact = artifacts[str(h)]
         version = artifact["version"]
-        if sql(
+        existing = sql(
             db,
-            "SELECT 1 FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
+            "SELECT results FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
             symbol,
             version,
             str(cutoff),
-        ).fetchone():
-            continue
+        ).fetchone()
         target = future[h - 1].date()
-        results = evaluate(bars, artifact, h, target)
+        if existing:
+            results = json.loads(existing["results"])
+        else:
+            results = create_run(db, symbol, bars, artifact, h, target)
         timestamp = now()
-        metadata = {
-            k: artifact[k]
-            for k in (
-                "cutoff",
-                "validation_end",
-                "trained",
-                "target",
-                "features",
-                "window",
-                "samples",
-                "seed",
-            )
-        }
-        sql(
-            db,
-            "INSERT INTO model_versions VALUES (?,?,?) ON CONFLICT DO NOTHING",
-            version,
-            h,
-            json.dumps(metadata),
-        )
-        sql(
-            db,
-            "INSERT INTO evaluations VALUES (?,?,?,?,?)",
-            symbol,
-            version,
-            str(cutoff),
-            timestamp.isoformat(),
-            json.dumps(results, allow_nan=False),
-        )
-        if timestamp.astimezone(IST).date() >= future[0].date():
+        if timestamp >= datetime.combine(future[0].date(), time(9, 15), IST):
             continue
         for model, result in results.items():
             f = result["forecast"]
@@ -168,6 +141,43 @@ def publish(db, symbol, bars, provider, artifacts):
                 f["low"],
                 f["high"],
             )
+
+
+def create_run(db, symbol, bars, artifact, h, target):
+    version = artifact["version"]
+    cutoff = bars.index[-1].date()
+    results = evaluate(bars, artifact, h, target)
+    timestamp = now()
+    metadata = {
+        k: artifact[k]
+        for k in (
+            "cutoff",
+            "validation_end",
+            "trained",
+            "target",
+            "features",
+            "window",
+            "samples",
+            "seed",
+        )
+    }
+    sql(
+        db,
+        "INSERT INTO model_versions VALUES (?,?,?) ON CONFLICT DO NOTHING",
+        version,
+        h,
+        json.dumps(metadata),
+    )
+    sql(
+        db,
+        "INSERT INTO evaluations VALUES (?,?,?,?,?)",
+        symbol,
+        version,
+        str(cutoff),
+        timestamp.isoformat(),
+        json.dumps(results, allow_nan=False),
+    )
+    return results
 
 
 def update(symbol, provider, artifacts, command="run"):
