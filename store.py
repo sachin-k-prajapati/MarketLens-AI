@@ -25,7 +25,6 @@ def connection():
             url,
             row_factory=dict_row,
             connect_timeout=8,
-            options="-c statement_timeout=30000 -c timezone=UTC",
         )
     if os.getenv("PRODUCTION") == "1":
         raise RuntimeError("Production requires DATABASE_URL")
@@ -46,6 +45,9 @@ def transaction(write=False):
     db = connection()
     try:
         with db:
+            if not isinstance(db, sqlite3.Connection):
+                db.execute("SET LOCAL statement_timeout = 30000")
+                db.execute("SET LOCAL TIME ZONE 'UTC'")
             if write:
                 if isinstance(db, sqlite3.Connection):
                     db.execute("BEGIN IMMEDIATE")
