@@ -17,7 +17,10 @@ from predictor import MODELS, metrics
 from research import answer
 from store import now, sql, transaction, quota
 
+from scheduler import scheduler
+
 app = Flask(__name__)
+app.register_blueprint(scheduler)
 app.config.update(MAX_CONTENT_LENGTH=2048, DEBUG=False)
 if os.getenv("PRODUCTION") == "1":
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
@@ -180,9 +183,8 @@ def dashboard(args):
         raise RuntimeError("Insufficient common sessions")
     stock = dict(stock, risk=risk(close.loc[common]), rows=rows[-days:])
     peer = dict(peer, risk=risk(peer_close.loc[common]), rows=peer_rows[-days:])
-    models = by_horizon[horizon]
     ledger = [r for r in log if r["horizon"] == horizon]
-    models = [dict(item) for item in models]
+    models = [dict(item) for item in by_horizon[horizon]]
     selected = next(item for item in models if item["name"] == model)
     for item in models:
         group = [

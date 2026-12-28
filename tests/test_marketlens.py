@@ -169,6 +169,76 @@ def test_issue_window(db, monkeypatch, hour, minute, expected):
     assert count == expected
 
 
+def test_scheduler_auth(db, monkeypatch):
+    import scheduler
+    import store
+    import sqlite3
+
+    def sqlite_connection():
+        connection = sqlite3.connect(store.os.environ["LOCAL_DB"])
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    monkeypatch.setattr(store, "connection", sqlite_connection)
+    client = app.test_client()
+    path = "/internal/refresh/RELIANCE"
+    assert client.post(path).status_code == 404
+    monkeypatch.setenv("PRODUCTION", "1")
+    assert client.post(path).status_code == 401
+    assert (
+        client.post(path, headers={"Authorization": "Bearer malformed"}).status_code
+        == 401
+    )
+    monkeypatch.setattr(scheduler, "verify", lambda token: token == "fixture")
+    headers = {"Authorization": "Bearer fixture"}
+    assert client.post("/internal/refresh/invalid", headers=headers).status_code == 400
+    assert client.post(path, headers=headers).status_code == 200
+    assert client.post(path, headers=headers).status_code == 429
+
+
+def test_signed_identity(monkeypatch):
+    import scheduler
+    import jwt
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(
+        scheduler.KEYS,
+        "get_signing_key_from_jwt",
+        lambda token: SimpleNamespace(key=key.public_key()),
+    )
+    timestamp = int(datetime.now(timezone.utc).timestamp())
+    claims = dict(
+        iss=scheduler.ISSUER,
+        aud=scheduler.AUDIENCE,
+        iat=timestamp,
+        nbf=timestamp,
+        exp=timestamp + 300,
+        jti="test",
+        repository_id="974059422",
+        repository=scheduler.REPO,
+        ref=scheduler.REF,
+        workflow_ref=scheduler.WORKFLOW,
+        event_name="schedule",
+    )
+
+    def signed(**changes):
+        return jwt.encode({**claims, **changes}, key, algorithm="RS256")
+
+    assert scheduler.verify(signed())
+    for changes in [
+        {"ref": "refs/heads/test"},
+        {"repository_id": "1"},
+        {"aud": "other"},
+        {"workflow_ref": "other"},
+        {"event_name": "pull_request"},
+        {"exp": timestamp - 1},
+    ]:
+        assert not scheduler.verify(signed(**changes))
+
+
 def test_rollback(db):
     with pytest.raises(RuntimeError), transaction(write=True) as conn:
         sql(conn, "INSERT INTO stocks VALUES ('BAD','bad','demo')")
