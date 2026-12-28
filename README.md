@@ -1,129 +1,42 @@
-# 📈 AI Stock Prediction Dashboard
+# MarketLens AI
 
-A deep learning-powered stock prediction system with a performance-tracking dashboard. Uses LSTM neural networks trained on individual company data to forecast stock prices and visualize outcomes.
+[Open the public demo](https://marketlens-ai-sachin.onrender.com) · [Architecture](docs/ARCHITECTURE.md) · [ML methodology and measured results](docs/ML_METHODOLOGY.md) · [Operations](docs/OPERATIONS.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 
----
+MarketLens AI is a Flask research dashboard by Sachin Prajapati. It compares persistence, Ridge, gradient boosting and a Bi-LSTM for one- and five-session returns. The public demo uses **synthetic weekday OHLCV** for 18 NSE symbols. Prices, forecast errors and indicators measure simulated data. Educational use only.
 
-## 🧠 Objective
+![MarketLens overview with synthetic data](docs/overview.png)
 
-Predict future stock prices for top Indian companies using LSTM models and visualize performance using a dashboard interface.
+## Features
 
----
+- Search stocks, view candlesticks and volume, compare returns and risk, and inspect RSI, MACD, SMA, ATR and Bollinger Bands.
+- Compare held-out MAE, RMSE, MAPE, direction and interval coverage. Inspect Ridge and tree contributions.
+- Track issued forecasts separately from backtests. The ledger resolves each target once and calculates performance from observed outcomes.
+- Ask the research copilot about the selected stock or peer. Optional OpenAI topic selection uses verified evidence. The default is a deterministic summary.
 
-## 🗂️ Project Structure
-<pre>
-AI-Stock-Prediction-Dashboard/
-├── models/               # Trained LSTM model files (per company)
-├── scalers/              # Saved scalers used for each stock
-├── performance/          # Model performance metrics and evaluation charts
-├── notebooks/            # Jupyter Notebooks for preprocessing, training, and evaluation
-├── app.py                # Dashboard UI files (Flask)
-├── .gitignore
-├── LICENSE
-├── README.md
-└── requirements.txt
-</pre>
+## Run locally
 
+Use Python 3.12 and a clean virtual environment. The checked-in numeric weights are sufficient for inference.
 
----
-
-## 📊 Companies Tracked
-
-- RELIANCE.NS
-- HDFCBANK.NS
-- TCS.NS
-- BHARTIARTL.NS
-- ICICIBANK.NS
-- SBIN.NS
-- INFY.NS
-- BAJFINANCE.NS
-- HINDUNILVR.NS
-- ITC.NS
-- AXISBANK.NS
-- HCLTECH.NS
-- KOTAKBANK.NS
-- M&MFIN.NS
-- MARUTI.NS
-- NTPC.NS
-- SUNPHARMA.NS
-- ULTRACEMCO.NS
-
----
-
-## ⚙️ Model Evaluation Metrics (on test set)
-
-| Ticker         | MAE   | RMSE  | R² Score |
-|----------------|-------|-------|----------|
-| RELIANCE.NS    | 17.96 | 22.73 | 0.9627   |
-| HDFCBANK.NS    | 21.04 | 27.60 | 0.9319   |
-| TCS.NS         | 53.56 | 69.04 | 0.9542   |
-| BHARTIARTL.NS  | 31.36 | 40.60 | 0.8391   |
-| ICICIBANK.NS   | 16.55 | 22.27 | 0.8727   |
-| SBIN.NS        | 10.16 | 13.10 | 0.9141   |
-| INFY.NS        | 25.92 | 32.99 | 0.9719   |
-| BAJFINANCE.NS  | 105.49| 142.23| 0.9637   |
-| HINDUNILVR.NS  | 30.82 | 41.29 | 0.9626   |
-| ITC.NS         | 4.82  | 6.65  | 0.9617   |
-| AXISBANK.NS    | 17.61 | 23.40 | 0.9206   |
-| HCLTECH.NS     | 30.55 | 40.20 | 0.9378   |
-| KOTAKBANK.NS   | 25.75 | 35.37 | 0.9206   |
-| M&MFIN.NS      | 5.15  | 6.53  | 0.9044   |
-| MARUTI.NS      | 165.15| 219.27| 0.8732   |
-| NTPC.NS        | 9.54  | 11.61 | 0.9049   |
-| SUNPHARMA.NS   | 31.14 | 39.01 | 0.9162   |
-| ULTRACEMCO.NS  | 185.72| 242.09| 0.6746   |
-
----
-
-## 🚀 Features
-
-- 📥 Historical stock data fetched using `yfinance`
-- 🧼 Data preprocessing and normalization
-- 🧠 LSTM model per company
-- 📉 Evaluation using MAE, RMSE, R² Score
-- 📈 Performance visualizations
-- 🖥️ Interactive dashboard (Flask or Streamlit)
-
----
-
-## 🧪 How to Run
-
-### 1. Clone the Repo
-
-```bash
-git clone https://github.com/sachin-k-prajapati/AI-Stock-Prediction-Dashboard.git
-cd AI-Stock-Prediction-Dashboard
-```
-### 2. Create Virtual Environment (Optional)
-
-```bash
-python -m venv venv
-source venv/bin/activate      # On Linux/macOS
-venv\Scripts\activate         # On Windows
-```
-### 3. Install Dependencies
-
-```bash
-pip install -r requirements.txt
+```sh
+python -m venv .venv
+# Activate .venv using your shell
+python -m pip install -r requirements-dev.txt
+python jobs.py run
+python -m flask --app app run
 ```
 
-### 4. Run the Dashboard
-```bash
-python app.py
+Open http://127.0.0.1:5000. The first job creates a local SQLite database and seeds the demo. For PostgreSQL set `DATABASE_URL` in the environment or a private `.env` based on `.env.example`. Run `python jobs.py migrate` before seeding. Production requires PostgreSQL.
+
+```sh
+python -m pytest -q
+ruff check .
+node --check static/js/dashboard.js
 ```
 
-## 📁 Requirements
-All packages are listed in ```requirements.txt```. Major dependencies:
-```tensorflow```
-```scikit-learn```
-```pandas```, ```numpy```
-```yfinance```, ```ta```
-```matplotlib```, ```plotly```
+Offline training uses `pip install -r requirements-train.txt` and `python train.py`. This replaces the bundled demo artifact after parity checks. Run `python jobs.py run` to calculate fresh evaluation results. Existing issued forecasts retain their original version. The web server reads saved evaluations and never trains on a request.
 
-## 📄 License
-This project is licensed under the MIT License.
-See the LICENSE file for details.
+## Deployment
 
-## ⭐ Star the Repo
-If this project helped you, give it a ⭐!
-It helps more people discover the work.
+The Render service uses Gunicorn, Neon PostgreSQL and the free plan. Configure the private database URL, then use the build and startup commands in `render.yaml`. The scheduled workflow requires the default branch and the approved service URL. See the operations guide for setup, recovery, and the first-run checks.
+
+The public feed is separate from the optional [personal Yahoo provider](https://github.com/ranaroussi/yfinance). The simulation excludes exchange holidays and corporate actions. A separate authorized calendar and private model artifacts are needed for personal data. Historical performance carries no guarantee of future returns.
