@@ -15,7 +15,7 @@ from store import quota
 scheduler = Blueprint("scheduler", __name__)
 ISSUER = "https://token.actions.githubusercontent.com"
 AUDIENCE = "https://marketlens-ai-sachin.onrender.com/internal/refresh"
-REPO = "sachin-k-prajapati/AI-Stock-Prediction-Dashboard"
+REPO = "sachin-k-prajapati/MarketLens-AI"
 REF = "refs/heads/main"
 WORKFLOW = REPO + "/.github/workflows/refresh.yml@" + REF
 KEYS = jwt.PyJWKClient(ISSUER + "/.well-known/jwks", timeout=5)

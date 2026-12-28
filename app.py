@@ -120,7 +120,14 @@ def snapshot(symbol, minute):
                 symbol,
             )
         ]
-    if not refresh or len(runs) != 2 or len(bars) < 252:
+    if (
+        not refresh
+        or len(runs) != 2
+        or len(bars) < 252
+        or {r["horizon"] for r in runs} != set(HORIZONS)
+        or any(str(r["cutoff"]) != str(bars.index[-1].date()) for r in runs)
+        or not refresh["source"].startswith("Synthetic")
+    ):
         raise RuntimeError("Data not ready")
     frame = indicators(bars)
     rows = frame.tail(max(RANGES)).round(4).reset_index(names="session")
@@ -277,6 +284,8 @@ def dashboard(args):
     if len(common) < 2:
         raise RuntimeError("Insufficient common sessions")
     stock = dict(stock, risk=risk(close.loc[common]), rows=rows[-days:])
+    if not close.index[-days:].equals(peer_close.index[-days:]):
+        raise RuntimeError("Comparison sessions differ")
     peer = dict(peer, risk=risk(peer_close.loc[common]), rows=peer_rows[-days:])
     ledger = [r for r in log if r["horizon"] == horizon]
     models = [dict(item) for item in by_horizon[horizon]]

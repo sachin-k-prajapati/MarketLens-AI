@@ -281,7 +281,7 @@ def test_research(db, monkeypatch):
     client = app.test_client()
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     reply = client.post("/api/research", json={"question": "compare volatility"}).json
-    assert reply["label"] == "Analytics summary" and len(reply["evidence"]) == 2
+    assert reply["label"] == "Local evidence model" and len(reply["evidence"]) == 2
     assert "volatility" in reply["sections"][0]
     assert (
         "unavailable"

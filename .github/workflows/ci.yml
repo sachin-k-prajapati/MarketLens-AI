@@ -16,4 +16,6 @@ jobs:
       - run: python -m pytest -q
       - run: node --check static/js/dashboard.js
       - run: python jobs.py run
+        env:
+          DATA_MODE: demo
       - run: gunicorn --check-config app:app

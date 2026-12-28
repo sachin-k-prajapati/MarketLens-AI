@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon-32x32.png">
-  <title>MarketLens AI · Market research</title>
+  <title>MarketLens AI · Forecast research</title>
+  <meta name="description" content="Compare forecasts, inspect model errors and track outcomes across 18 simulated NSE series.">
   <link rel="stylesheet" href="/static/css/styles.css">
   <script src="/static/js/dashboard.js" defer></script>
 </head>
@@ -22,11 +23,11 @@
     {% endif %}
     <a href="#methodology"><b aria-hidden="true">◎</b>Methodology</a>
   </nav>
-  <div class="foot">Educational research only.<br>Investing involves risk.</div>
+  <a class="repo" href="https://github.com/sachin-k-prajapati/MarketLens-AI" target="_blank" rel="noopener">GitHub ↗</a>
 </aside>
 <main>
   <header>
-    <div><span id="source">Market data</span><span id="fresh"></span></div>
+    <div class="feed"><span id="source">{{ 'Private NSE research' if private else 'Synthetic demo' }}</span><span id="fresh"></span></div>
     <label class="search"><span aria-hidden="true">⚲</span>
       <input type="search" id="search" placeholder="Search stocks" aria-label="Search supported stocks" autocomplete="off">
     </label>
@@ -36,7 +37,7 @@
     <div id="status" role="status">Loading market data…</div>
     <section id="controls" {% if not private %}hidden{% endif %}>
       <div class="heading">
-        <div><h1 id="title">Market overview</h1><small id="caption"></small></div>
+        <div><div class="eyebrow" id="section">Market overview</div><h1 id="title"></h1><small id="caption"></small></div>
         <div class="selection">
           <label>Stock<select id="symbol">{% for id, name in stocks.items() %}<option value="{{ id }}" data-name="{{ name }}">{{ id }}</option>{% endfor %}</select></label>
           <label>Range<select id="days">{% for n, label in [(21,'1M'),(63,'3M'),(126,'6M'),(252,'1Y'),(504,'2Y')] %}{% if not private or n<=252 %}<option value="{{ n }}" {% if n==126 %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
@@ -48,7 +49,7 @@
       </div>
     </section>
     <div id="content"></div>
-    <footer>Educational use only. Forecasts are uncertain. No investment advice.</footer>
+    <footer><span>MarketLens AI &nbsp; / &nbsp; Sachin Prajapati</span><span>Educational research only. Forecasts involve uncertainty.</span></footer>
   </div>
 </main>
 </body>

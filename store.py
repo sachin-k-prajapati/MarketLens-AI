@@ -16,7 +16,9 @@ def now():
 
 
 def personal():
-    mode = os.getenv("DATA_MODE", "personal")
+    mode = os.getenv(
+        "DATA_MODE", "demo" if os.getenv("PRODUCTION") == "1" else "personal"
+    )
     if mode not in {"personal", "demo"}:
         raise ValueError("Unknown data mode")
     if mode == "personal" and os.getenv("PRODUCTION") == "1":

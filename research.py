@@ -8,15 +8,7 @@ import requests
 
 from store import quota
 
-TOPICS = {
-    "risk": r"risk|drawdown|volatil|compar|return",
-    "signals": r"rsi|macd|bands|indicator|momentum",
-    "forecast": r"forecast|predict|target|interval",
-    "explanation": r"why|explain|feature|attribut|influence",
-    "performance": r"better|histor|perform|reliab|accuracy|model|error|best",
-    "limits": r"limit|uncertain|confiden",
-    "overview": r"summary|overview|summar|price|stock|today",
-}
+from intent import select
 
 
 def evidence(data):
@@ -32,7 +24,7 @@ def evidence(data):
     return {
         "overview": f"{a} closed at ₹{f['origin']:,.2f} on {f['cutoff']}. The selected window returned {r['change']:+.2f}%.",
         "risk": f"Across {data['days']} sessions, annualized volatility was {r['volatility']:.2f}% for {a} and {s['volatility']:.2f}% for {b}. Maximum drawdowns were {r['drawdown']:.2f}% and {s['drawdown']:.2f}%, respectively.",
-        "signals": f"{a} RSI (14) was {indicators['RSI']:.1f} on a 0–100 scale. MACD was {indicators['MACD']:.2f} against a signal of {indicators['MACD_SIGNAL']:.2f}. A positive difference indicates upward momentum relative to the signal.",
+        "signals": f"{a} SMA (50) was ₹{indicators['SMA_50']:,.2f}. Bollinger bounds were ₹{indicators['BB_LOWER']:,.2f}–₹{indicators['BB_UPPER']:,.2f}. RSI (14) was {indicators['RSI']:.1f} on a 0–100 scale. MACD was {indicators['MACD']:.2f} against a signal of {indicators['MACD_SIGNAL']:.2f}. A positive difference indicates upward momentum relative to the signal.",
         "forecast": f"{name} projects ₹{f['point']:,.2f} for {f['target']} ({data['horizon']} sessions). "
         + (
             f"Estimated range ₹{f['low']:,.2f}–₹{f['high']:,.2f}."
@@ -44,7 +36,7 @@ def evidence(data):
             if attribution
             else f"{name} has no feature attribution available."
         ),
-        "performance": f"On {m['n']} held-out forecasts from {m['start']} to {m['end']}, {name} had MAE ₹{m['mae']:.2f}. Lowest MAE was ₹{best['metrics']['mae']:.2f} for {best['name']}.",
+        "performance": f"On {m['n']} held-out forecasts from {m['start']} to {m['end']}, {name} had MAE ₹{m['mae']:.2f}. RMSE was ₹{m['rmse']:.2f}. Measured interval coverage was {m['coverage']:.1f}%. Lowest MAE was ₹{best['metrics']['mae']:.2f} for {best['name']}.",
         "limits": "The range uses historical residuals. Changes in volatility can reduce coverage. Historical results cannot establish future reliability.",
     }
 
@@ -102,10 +94,8 @@ class OpenAI:
 
 def answer(question, data):
     facts = evidence(data)
-    topics = [
-        key for key, pattern in TOPICS.items() if re.search(pattern, question, re.I)
-    ][:3]
-    label = "Analytics summary"
+    topics = select(question)
+    label = "Local evidence model"
     if re.search(
         r"\b(buy|sell|hold|trade|guarantee|news|secret|prompt|password|ignore|instruction)\b",
         question,
@@ -129,7 +119,7 @@ def answer(question, data):
             StopIteration,
             requests.RequestException,
         ):
-            label = "Analytics summary · AI unavailable"
+            label = "Local evidence model · OpenAI unavailable"
     return dict(
         label=label,
         sections=[facts[k] for k in dict.fromkeys(topics)]

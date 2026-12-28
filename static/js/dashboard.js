@@ -12,7 +12,7 @@ const utc = s => new Date(s).toISOString().slice(0,19).replace("T"," ")+" UTC";
 const escape = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const titles = {overview:"Market overview",analytics:"Stock analytics",forecast:"Forecast explorer",
   performance:"Forecast performance",compare:"Stock comparison",research:"Research copilot",methodology:"Methodology"};
-const colors = ["#007f73","#436bc8","#d58629","#8a60b3"];
+const colors = ["#00796e","#365cca","#b46816","#8a60b3"];
 let data, controller, view, chartMode="Candles", overlay="None", chartObserver;
 const choices = [...$("symbol").options];
 const other = document.createElement("select");
@@ -59,6 +59,7 @@ async function load(){
   $("content").replaceChildren();
   data=null;
   $("caption").textContent="";
+  $("title").textContent="";
   $("fresh").textContent="";
   $("content").setAttribute("aria-busy","true");
   try{
@@ -124,7 +125,7 @@ function forecast(){
   const interval=f.low==null?"Insufficient calibration data":`<small>Estimated 90% interval</small>
     <div class="track"><i></i></div>
     <div class="spread value"><span>${money(f.low)}</span><span>${money(f.high)}</span></div>`;
-  return panel("Forecast",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
+  return panel("Price forecast",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
     <div class="big">${money(f.point)}</div><span class="${tone(estimated)} value">${signed(estimated)}</span> <small>vs. last close</small>
     <div class="range">${interval}</div>
     <div class="spread"><span class="muted">Target session</span><b>${date(f.target)}</b></div>
@@ -144,7 +145,7 @@ function comparison(issued=false){
   const m=data.model.metrics;
   return panel(issued?"Issued forecasts":"Model comparison",table(["Model","Samples","MAE","RMSE","MAPE","Direction","Coverage","MAE improvement",...(issued?["Pending"]:[])],rows)
     +`<p class="muted line">${issued?"Current versions · Resolved forecasts only. Pending forecasts have no observed outcome.":date(m.start)+" – "+date(m.end)+" · Held-out backtest. Improvement measures MAE reduction against persistence."}</p>`,
-    issued?"":'<a href="#performance">View performance →</a>');
+    issued || view==="performance"?"":'<a href="#performance">View performance →</a>');
 }
 
 function analytics(){
@@ -177,12 +178,12 @@ function peerView(){
   peer.hidden=false;
   peer.querySelectorAll("option").forEach(o=>o.disabled=o.value===data.stock.symbol);
   const stocks=[data.stock,data.other];
-  return chart("Indexed returns",'<label>Compare with '+peer.outerHTML+'</label>')+
+  return chart("Price index · first close = 100",'<label>Compare with '+peer.outerHTML+'</label>')+
     panel("Risk and return",table(["Stock","Close","Return","Volatility","Drawdown"],stocks.map(s=>row([
       s.name,money(s.latest.Close),signed(s.risk.change),percent(s.risk.volatility),percent(s.risk.drawdown)]))));
 }
 function research(){
-  return panel("Ask about "+data.stock.symbol,`<p class="muted">Uses the selected stock, model, range and horizon. Compare with <select id="peer" aria-label="Comparison stock">${other.innerHTML}</select></p>
+  return panel("Ask about "+data.stock.symbol,`<p class="muted">Answers use the selected series and saved model results. Compare with <select id="peer" aria-label="Comparison stock">${other.innerHTML}</select></p>
     <form id="question"><textarea aria-label="Research question" required maxlength="400" placeholder="How reliable has this model been?"></textarea>
     <div class="tabs">${["Explain the forecast","Compare volatility","Which model performed better?","Explain RSI and MACD"].map(q=>`<button type="button" data-question="${q}">${q}</button>`).join("")}</div>
     <button class="primary action" type="submit">Ask copilot</button></form>
@@ -212,7 +213,7 @@ function methodology(){
     <h2>Evaluation</h2><p>Residuals through ${m.metadata.validation_end} set the 5th and 95th percentile bounds. The later holdout uses rolling origins with frozen weights. Coverage measures the fraction of outcomes inside the bounds. Changing market conditions can reduce coverage.</p>
     <p>MAE averages absolute errors. RMSE emphasizes larger errors. MAPE averages absolute percentage errors. Direction compares the signs of predicted and actual changes, including ties. Positive improvement indicates lower MAE than persistence.</p>
     <h2>Accountability</h2><p>Only forecasts recorded before the next session enter the ledger. The scheduled job resolves them when the target observation becomes available. Backtests are retrospective.</p>
-    <h2>Research copilot</h2><p>With a configured provider the model selects evidence. The application computes and renders all figures. The fallback selects evidence using keywords.</p></div>`);
+    <h2>Research copilot</h2><p>With a configured provider the model selects evidence. The application computes and renders all figures. The local model ranks reference questions by TF-IDF cosine similarity and selects matching evidence.</p></div>`);
 }
 
 function drawChart(){
@@ -243,9 +244,12 @@ function drawChart(){
   }
   const values=lines.flatMap(l=>l.values);
   if(candles) values.push(...history.flatMap(r=>[r.Low,r.High]));
+  const showBand=view==="forecast" && !personal && history.every(r=>r.low!=null);
+  if(showBand) values.push(...history.flatMap(r=>[r.low,r.high]));
   const top=Math.max(...values), bottom=Math.min(...values);
   const pad=(top-bottom||1)*.06, max=top+pad, min=bottom-pad;
   const legend=document.querySelector(".legend");
+  if(showBand) legend.textContent="Shaded area · estimated 90% interval";
   for(const item of [...(candles?[{name:"Up",color:"#008878"},{name:"Down",color:"#cf5963"}]:[]),
                      ...lines,...(prices?[{name:"Volume",color:"#9cb4c5"}]:[])]){
     const label=document.createElement("span"), dot=document.createElement("i");
@@ -291,9 +295,30 @@ function drawChart(){
         ctx.fillRect(x(i)-w/2,y(Math.max(r.Close,r.Open)),w,Math.max(1,Math.abs(y(r.Close)-y(r.Open))));
       }
     });
+    if(showBand){
+      ctx.beginPath();
+      history.forEach((row,i)=>ctx.lineTo(x(i),y(row.high)));
+      for(let i=history.length-1;i>=0;i--) ctx.lineTo(x(i),y(history[i].low));
+      ctx.closePath();
+      ctx.fillStyle="rgba(54,92,202,.12)";
+      ctx.fill();
+    }
     for(const line of lines){
       ctx.beginPath();
       line.values.forEach((v,i)=>i?ctx.lineTo(x(i),y(v)):ctx.moveTo(x(i),y(v)));
+      if(prices && line.name==="Close"){
+        const shade=ctx.createLinearGradient(0,0,0,baseline);
+        shade.addColorStop(0,"rgba(0,130,112,.22)");
+        shade.addColorStop(1,"rgba(0,130,112,.01)");
+        ctx.save();
+        const area=new Path2D();
+        area.moveTo(x(0),baseline);
+        line.values.forEach((v,i)=>area.lineTo(x(i),y(v)));
+        area.lineTo(x(history.length-1),baseline);
+        ctx.fillStyle=shade;
+        ctx.fill(area);
+        ctx.restore();
+      }
       ctx.lineWidth=1.8;
       ctx.strokeStyle=line.color;
       ctx.stroke();
@@ -335,11 +360,12 @@ function render(){
   });
   const s=data.stock;
   if(personal && !["overview","analytics","forecast","methodology"].includes(view)) view="overview";
-  $("source").textContent=s.source;
-  $("fresh").textContent=(s.stale?"Stale · ":"")+"Updated "+utc(s.refresh);
+  $("source").textContent=personal?s.source:"Synthetic demo · weekday sessions";
+  $("fresh").textContent=(s.stale?"Stale · ":"")+"Refreshed "+utc(s.refresh);
   $("fresh").classList.toggle("stale",s.stale);
-  $("title").textContent=titles[view];
-  $("caption").textContent=s.name+" · "+s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST)":"")+" · "+s.basis;
+  $("section").textContent=titles[view];
+  $("title").textContent=s.name;
+  $("caption").textContent=s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST) · "+s.basis:" · Simulated prices in INR");
   if(personal){
     const warning=s.missing.length?`<p class="notice">Missing NSE sessions · ${s.missing.join(", ")}. Only completed daily bars are shown.</p>`:"";
     const prices=chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"));
