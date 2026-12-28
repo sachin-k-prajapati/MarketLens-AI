@@ -1,8 +1,8 @@
 """Market providers and causal indicators. Prices use INR throughout."""
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, time as clock
 from pathlib import Path
-import time
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -12,6 +12,7 @@ from ta.volatility import BollingerBands, AverageTrueRange
 from ta.volume import OnBalanceVolumeIndicator
 
 ROOT = Path(__file__).resolve().parent
+IST = ZoneInfo("Asia/Kolkata")
 STOCKS = {
     "RELIANCE": "Reliance Industries",
     "TCS": "Tata Consultancy Services",
@@ -26,10 +27,10 @@ STOCKS = {
     "HCLTECH": "HCL Technologies",
     "HINDUNILVR": "Hindustan Unilever",
     "KOTAKBANK": "Kotak Mahindra Bank",
-    "M&MFIN": "Mahindra Finance",
-    "MARUTI": "Maruti Suzuki",
+    "M&MFIN": "Mahindra & Mahindra Financial Services",
+    "MARUTI": "Maruti Suzuki India",
     "NTPC": "NTPC",
-    "SUNPHARMA": "Sun Pharma",
+    "SUNPHARMA": "Sun Pharmaceutical Industries",
     "ULTRACEMCO": "UltraTech Cement",
 }
 COLUMNS = ["Open", "High", "Low", "Close", "Volume"]
@@ -108,13 +109,29 @@ class Demo:
         return validate(bars.loc[str(start) :], self.sessions(start, end))
 
 
-class PersonalYahoo:
-    name = "Yahoo Finance · personal use · EOD"
-    basis = "Adjusted OHLC · reported volume"
+# NSE capital-market circulars CMTR/71775, 72260, 76941 and 78111.
+# Special sessions can occur on weekends. Fail closed beyond the calendar.
+HOLIDAYS = pd.to_datetime(
+    """
+2026-01-15 2026-01-26 2026-03-03 2026-03-26 2026-03-31 2026-04-03
+2026-04-14 2026-05-01 2026-05-28 2026-06-26 2026-09-14 2026-10-02
+2026-10-20 2026-11-10 2026-11-24 2026-12-25
+2027-01-26 2027-03-10 2027-03-22 2027-03-26 2027-04-14 2027-04-15
+2027-04-19 2027-05-17 2027-06-16
+""".split()
+)
 
-    def __init__(self, calendar):
-        # Supply authoritative NSE sessions, including special openings and holidays.
-        self.days = pd.DatetimeIndex(Path(calendar).read_text().splitlines())
+
+class PersonalYahoo:
+    name = "Yahoo Finance · NSE · adjusted daily OHLC"
+    basis = "INR · adjusted OHLC · reported volume"
+
+    def __init__(self, calendar=None):
+        if calendar:
+            self.days = pd.DatetimeIndex(Path(calendar).read_text().splitlines())
+        else:
+            weekdays = pd.bdate_range("2025-12-29", "2027-12-31").difference(HOLIDAYS)
+            self.days = weekdays.union(pd.DatetimeIndex(["2026-11-08"]))
         if not self.days.is_unique or not self.days.is_monotonic_increasing:
             raise ValueError("Invalid session calendar")
 
@@ -123,28 +140,59 @@ class PersonalYahoo:
             raise ValueError("Calendar does not cover date range")
         return self.days[(self.days.date >= start) & (self.days.date <= end)]
 
-    def fetch(self, symbol, start, end):
+    def latest_completed(self, stamp):
+        local = stamp.astimezone(IST)
+        end = local.date() - timedelta(days=local.time() < clock(17))
+        return self.sessions(self.days[0].date(), end)[-1].date()
+
+    def next_session(self, cutoff):
+        future = self.days[self.days.date > cutoff]
+        if not len(future):
+            raise ValueError("No verified future trading session")
+        return future[0].date()
+
+    def fetch(self, symbol, stamp):
         import yfinance as yf
 
-        sessions = self.sessions(start, end)
-        for attempt in range(3):
-            try:
-                raw = yf.Ticker(symbol + ".NS").history(
-                    start=start,
-                    end=end + timedelta(days=1),
-                    auto_adjust=True,
-                    timeout=10,
-                    raise_errors=True,
-                )
-                return validate(raw, sessions)
-            except Exception as exc:
-                if (
-                    attempt == 2
-                    or "rate limit" in str(exc).lower()
-                    or "429" in str(exc)
-                ):
-                    raise RuntimeError("Provider unavailable or inconsistent") from None
-                time.sleep(2**attempt)
+        if symbol not in STOCKS:
+            raise ValueError("Unsupported symbol")
+        ticker = yf.Ticker(symbol + ".NS")
+        raw = ticker.history(
+            period="1y", auto_adjust=True, keepna=True, timeout=15, raise_errors=True
+        )
+        meta = ticker.history_metadata
+        if (
+            meta.get("symbol") != symbol + ".NS"
+            or meta.get("fullExchangeName") != "NSE"
+            or meta.get("currency") != "INR"
+            or meta.get("exchangeTimezoneName") != "Asia/Kolkata"
+            or not meta.get("longName")
+        ):
+            raise ValueError("Unexpected instrument metadata")
+        if raw.empty or not isinstance(raw.index, pd.DatetimeIndex) or not raw.index.tz:
+            raise ValueError("No timezone-aware daily bars")
+        raw.index = raw.index.tz_convert(IST).tz_localize(None).normalize()
+        if raw.index.has_duplicates:
+            raise ValueError("Duplicate sessions")
+        expected = self.latest_completed(stamp)
+        sessions = self.sessions(raw.index.min().date(), expected)
+        # Exclude partial, zero-volume and non-session rows, and report gaps.
+        eligible = raw.loc[raw.index.isin(sessions), COLUMNS].dropna()
+        eligible = eligible[eligible.Volume > 0]
+        missing = sessions.difference(eligible.index)
+        bars = validate(eligible, eligible.index.sort_values())
+        if len(bars) < 112:
+            raise ValueError("Insufficient verified observations")
+        return bars, dict(
+            name=meta["longName"],
+            ticker=meta["symbol"],
+            exchange="NSE",
+            currency="INR",
+            market_time=datetime.fromtimestamp(
+                meta["regularMarketTime"], IST
+            ).isoformat(),
+            missing=missing.strftime("%Y-%m-%d").tolist(),
+        )
 
 
 def indicators(bars):

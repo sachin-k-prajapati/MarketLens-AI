@@ -8,16 +8,18 @@
   <link rel="stylesheet" href="/static/css/styles.css">
   <script src="/static/js/dashboard.js" defer></script>
 </head>
-<body>
+<body data-mode="{{ 'personal' if private else 'demo' }}">
 <aside>
   <a class="brand" href="#overview"><i aria-hidden="true"></i>MarketLens<span>AI</span></a>
   <nav aria-label="Research views">
     <a href="#overview"><b aria-hidden="true">⊞</b>Overview</a>
     <a href="#analytics"><b aria-hidden="true">⌁</b>Stock analytics</a>
     <a href="#forecast"><b aria-hidden="true">↗</b>Forecast explorer</a>
+    {% if not private %}
     <a href="#performance"><b aria-hidden="true">▥</b>Performance</a>
     <a href="#compare"><b aria-hidden="true">⇄</b>Compare</a>
     <a href="#research"><b aria-hidden="true">✧</b>Research copilot</a>
+    {% endif %}
     <a href="#methodology"><b aria-hidden="true">◎</b>Methodology</a>
   </nav>
   <div class="foot">Educational research only.<br>Investing involves risk.</div>
@@ -32,14 +34,16 @@
   </header>
   <div class="workspace">
     <div id="status" role="status">Loading market data…</div>
-    <section id="controls" hidden>
+    <section id="controls" {% if not private %}hidden{% endif %}>
       <div class="heading">
         <div><h1 id="title">Market overview</h1><small id="caption"></small></div>
         <div class="selection">
           <label>Stock<select id="symbol">{% for id, name in stocks.items() %}<option value="{{ id }}" data-name="{{ name }}">{{ id }}</option>{% endfor %}</select></label>
-          <label>Range<select id="days">{% for n, label in [(21,'1M'),(63,'3M'),(126,'6M'),(252,'1Y'),(504,'2Y')] %}<option value="{{ n }}" {% if n==126 %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+          <label>Range<select id="days">{% for n, label in [(21,'1M'),(63,'3M'),(126,'6M'),(252,'1Y'),(504,'2Y')] %}{% if not private or n<=252 %}<option value="{{ n }}" {% if n==126 %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
+          {% if not private %}
           <label>Model<select id="model">{% for m in models %}<option {% if m=='Ridge' %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
           <label>Horizon<select id="horizon"><option value="1">1 session</option><option value="5">5 sessions</option></select></label>
+          {% endif %}
         </div>
       </div>
     </section>

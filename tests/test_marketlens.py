@@ -21,6 +21,7 @@ def bars():
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_MODE", "demo")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("LOCAL_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("PRODUCTION", "0")
@@ -81,8 +82,8 @@ def test_provider_failure(tmp_path, monkeypatch):
         "yfinance",
         SimpleNamespace(Ticker=lambda symbol: SimpleNamespace(history=unavailable)),
     )
-    with pytest.raises(RuntimeError, match="Provider"):
-        PersonalYahoo(path).fetch("TCS", date(2026, 1, 23), date(2026, 1, 27))
+    with pytest.raises(RuntimeError, match="429"):
+        PersonalYahoo(path).fetch("TCS", datetime(2026, 1, 27, 14, tzinfo=timezone.utc))
 
 
 def test_prefix_and_features(bars):
@@ -181,7 +182,11 @@ def test_scheduler_auth(db, monkeypatch):
         return connection
 
     monkeypatch.setattr(store, "connection", sqlite_connection)
-    client = app.test_client()
+    from flask import Flask
+
+    demo = Flask(__name__)
+    demo.register_blueprint(scheduler.scheduler)
+    client = demo.test_client()
     path = "/internal/refresh/RELIANCE"
     assert client.post(path).status_code == 404
     monkeypatch.setenv("PRODUCTION", "1")
@@ -251,7 +256,8 @@ def test_rollback(db):
     "query",
     ["symbol=INVALID", "symbol=TCS&other=TCS", "days=-1", "horizon=2", "model=unknown"],
 )
-def test_invalid_requests(query):
+def test_invalid_requests(query, monkeypatch):
+    monkeypatch.setenv("DATA_MODE", "demo")
     assert app.test_client().get("/api/dashboard?" + query).status_code == 400
 
 

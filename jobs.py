@@ -13,7 +13,7 @@ import pandas as pd
 
 from market import Demo, PersonalYahoo, STOCKS, START, COLUMNS, HORIZONS
 from predictor import evaluate, load_artifacts, ARTIFACT
-from store import transaction, sql, migrate, now
+from store import transaction, sql, migrate, now, personal
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -215,6 +215,46 @@ def update(symbol, provider, artifacts, command="run"):
         print(symbol, command, "resolved", resolved, flush=True)
 
 
+def refresh_personal(symbol, provider):
+    bars, info = provider.fetch(symbol, now())
+    stamp = now()
+    with transaction(write=True) as db:
+        sql(
+            db,
+            "INSERT INTO stocks VALUES (?,?,?) ON CONFLICT DO NOTHING",
+            symbol,
+            info["name"],
+            provider.name,
+        )
+        row = sql(db, "SELECT source FROM stocks WHERE symbol=?", symbol).fetchone()
+        if row["source"] != provider.name:
+            raise ValueError("Refusing to mix sources")
+        previous = sql(
+            db, "SELECT MAX(session) AS last FROM bars WHERE symbol=?", symbol
+        ).fetchone()["last"]
+        if previous and previous > str(bars.index[-1].date()):
+            raise ValueError("Provider returned older history than the local cache")
+        save_bars(db, symbol, bars, stamp)
+        sql(
+            db,
+            """INSERT INTO private_feed VALUES (?,?,?,?)
+            ON CONFLICT(symbol) DO UPDATE SET first_session=excluded.first_session,
+            refreshed=excluded.refreshed, metadata=excluded.metadata""",
+            symbol,
+            str(bars.index[0].date()),
+            stamp.isoformat(),
+            json.dumps(info),
+        )
+    print(
+        symbol,
+        "last complete",
+        bars.index[-1].date(),
+        "missing",
+        info["missing"],
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -225,15 +265,18 @@ def main():
     migrate()
     if args.command == "migrate":
         return
-    personal = os.getenv("DATA_MODE") == "personal"
-    if personal and os.getenv("PRODUCTION") == "1":
-        raise RuntimeError("Private provider disabled in production")
-    provider = PersonalYahoo(os.environ["NSE_CALENDAR"]) if personal else Demo()
-    artifacts = load_artifacts(os.environ["PRIVATE_ARTIFACT"] if personal else ARTIFACT)
+    private = personal()
+    if private and args.command not in ("run", "refresh"):
+        parser.error("Use run or refresh for the private historical feed")
+    provider = PersonalYahoo(os.getenv("NSE_CALENDAR")) if private else Demo()
+    artifacts = None if private else load_artifacts(ARTIFACT)
     failed = []
     for symbol in [args.symbol] if args.symbol else STOCKS:
         try:
-            update(symbol, provider, artifacts, args.command)
+            if private:
+                refresh_personal(symbol, provider)
+            else:
+                update(symbol, provider, artifacts, args.command)
         except Exception as exc:
             print(symbol, "failed", type(exc).__name__, flush=True)
             failed.append(symbol)

@@ -15,7 +15,25 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def personal():
+    mode = os.getenv("DATA_MODE", "personal")
+    if mode not in {"personal", "demo"}:
+        raise ValueError("Unknown data mode")
+    if mode == "personal" and os.getenv("PRODUCTION") == "1":
+        raise RuntimeError("Personal data is local only")
+    return mode == "personal"
+
+
 def connection():
+    if personal():
+        if os.getenv("DATABASE_URL"):
+            raise RuntimeError("Use a separate local database for personal data")
+        path = ROOT / "private" / "nse-adjusted.db"
+        path.parent.mkdir(exist_ok=True)
+        db = sqlite3.connect(path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
     url = os.getenv("DATABASE_URL")
     if url:
         import psycopg

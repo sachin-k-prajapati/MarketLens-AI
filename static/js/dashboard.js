@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const params = () => Object.fromEntries(["symbol","other","days","model","horizon"].map(k => [k,$(k).value]));
+const personal = document.body.dataset.mode === "personal";
+const params = () => Object.fromEntries((personal?["symbol","days"]:["symbol","other","days","model","horizon"]).map(k => [k,$(k).value]));
 const num = (n,d=2) => n == null ? "—" : n.toLocaleString("en-IN",{minimumFractionDigits:d,maximumFractionDigits:d});
 const money = n => n == null ? "—" : "₹"+num(n);
 const percent = n => n == null ? "—" : num(n)+"%";
@@ -55,6 +56,10 @@ async function load(){
   controller=new AbortController();
   const {signal}=controller;
   $("status").textContent="Loading market data…";
+  $("content").replaceChildren();
+  data=null;
+  $("caption").textContent="";
+  $("fresh").textContent="";
   $("content").setAttribute("aria-busy","true");
   try{
     const res=await fetch("/api/dashboard?"+new URLSearchParams(params()),{signal});
@@ -67,7 +72,7 @@ async function load(){
   }catch(err){
     if(signal.aborted) return;
     $("content").replaceChildren();
-    $("status").textContent="Market data unavailable. ";
+    $("status").textContent=personal?"No verified history available. Run python jobs.py refresh and retry. ":"Market data unavailable. ";
     const retry=document.createElement("button");
     retry.textContent="Retry";
     retry.onclick=load;
@@ -104,6 +109,16 @@ function buttons(values,active,key){
   return '<div class="tabs">'+values.map(v=>`<button data-${key}="${v}" class="${v===active?"active":""}">${v}</button>`).join("")+'</div>';
 }
 
+function originalForecast(){
+  const m=data.model, f=m.forecast;
+  const point=f?`<div class="big">${money(f.point)}</div><p>Next session · ${date(f.target)}</p>`:
+    `<p class="notice">Forecast withheld. ${escape(m.reason)}</p>`;
+  const details=m.history.length?`<p class="line">Recent replay MAE <b>${money(m.mae)}</b></p>
+    <p class="muted">Seven historical estimates. Training dates are unverified.</p>
+    ${m.outside.length?'<p class="line muted">Inputs outside scaler range · '+m.outside.join(", ")+'</p>':""}`:"";
+  return panel("Original Bi-LSTM",point+details+
+    (view==="overview"?'<a class="action" href="#forecast">View historical estimates →</a>':""));
+}
 function forecast(){
   const m=data.model, f=m.forecast, estimated=(f.point/f.origin-1)*100;
   const interval=f.low==null?"Insufficient calibration data":`<small>Estimated 90% interval</small>
@@ -319,11 +334,29 @@ function render(){
     else a.removeAttribute("aria-current");
   });
   const s=data.stock;
+  if(personal && !["overview","analytics","forecast","methodology"].includes(view)) view="overview";
   $("source").textContent=s.source;
   $("fresh").textContent=(s.stale?"Stale · ":"")+"Updated "+utc(s.refresh);
   $("fresh").classList.toggle("stale",s.stale);
   $("title").textContent=titles[view];
-  $("caption").textContent=s.name+" · "+s.symbol+".NS · "+date(s.latest.session)+" · "+s.basis;
+  $("caption").textContent=s.name+" · "+s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST)":"")+" · "+s.basis;
+  if(personal){
+    const warning=s.missing.length?`<p class="notice">Missing NSE sessions · ${s.missing.join(", ")}. Only completed daily bars are shown.</p>`:"";
+    const prices=chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"));
+    const m=data.model;
+    const pages={
+      overview:()=>summary(s)+`<div class="grid">${prices}${originalForecast()}</div>`,
+      analytics,
+      forecast:()=>m.history.length?`<div class="grid">${chart("Actual vs. predicted · historical replay")}${originalForecast()}</div>`
+        +panel("Observed sessions",table(["Input cutoff","Target","Actual","Estimate"],m.history.map(r=>row([r.cutoff,r.target,money(r.actual),money(r.point)])))):originalForecast(),
+      methodology:()=>panel("Private NSE research",`<p>Yahoo Finance daily prices in INR. OHLC is adjusted, volumes are reported. The last close is the latest complete session, with no live quote substitution.</p>
+        <p class="line">The original model uses 60 observed sessions and 15 features. The seven-session replay compares estimates with the next observed close. Original training dates and preprocessing provenance are incomplete.</p>
+        <p class="line">Provider market timestamp · ${escape(s.market_time)}. This timestamp can be newer than the latest complete daily bar.</p>`)
+    };
+    $("content").innerHTML=warning+pages[view]();
+    if(document.querySelector("canvas")) drawChart();
+    return;
+  }
   const pages={
     overview:()=>summary(s)+`<div class="grid">${chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"))}${forecast()}</div>`+comparison(),
     analytics, forecast:()=>`<div class="grid">${chart("Actual vs. predicted · backtest")}${forecast()}</div>`+explanation(),

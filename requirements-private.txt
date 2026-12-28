@@ -1,0 +1,2 @@
+-r requirements-train.txt
+yfinance==0.2.65

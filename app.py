@@ -12,15 +12,16 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from jobs import IST, read_bars
-from market import STOCKS, indicators, risk, HORIZONS
+from market import STOCKS, indicators, risk, HORIZONS, PersonalYahoo
 from predictor import MODELS, metrics
 from research import answer
-from store import now, sql, transaction, quota
-
-from scheduler import scheduler
+from store import now, sql, transaction, quota, personal
 
 app = Flask(__name__)
-app.register_blueprint(scheduler)
+if not personal():
+    from scheduler import scheduler
+
+    app.register_blueprint(scheduler)
 app.config.update(MAX_CONTENT_LENGTH=2048, DEBUG=False)
 if os.getenv("PRODUCTION") == "1":
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
@@ -59,7 +60,9 @@ def failure(error):
 
 @app.get("/")
 def home():
-    return render_template("index.html", stocks=STOCKS, models=MODELS, ranges=RANGES)
+    return render_template(
+        "index.html", stocks=STOCKS, models=MODELS, ranges=RANGES, private=personal()
+    )
 
 
 @app.get("/health")
@@ -70,9 +73,12 @@ def health():
 @app.get("/ready")
 def ready():
     with transaction() as db:
-        count = sql(
-            db, "SELECT COUNT(DISTINCT symbol) AS n FROM evaluations"
-        ).fetchone()["n"]
+        query = (
+            "SELECT COUNT(*) AS n FROM private_feed"
+            if personal()
+            else "SELECT COUNT(DISTINCT symbol) AS n FROM evaluations"
+        )
+        count = sql(db, query).fetchone()["n"]
     return {"ready": count == len(STOCKS), "stocks": count}, 200 if count == len(
         STOCKS
     ) else 503
@@ -80,7 +86,12 @@ def ready():
 
 @app.get("/api/stocks")
 def stocks():
-    return {"stocks": STOCKS, "models": MODELS, "horizons": HORIZONS, "ranges": RANGES}
+    return {
+        "stocks": STOCKS,
+        "models": ["Original Bi-LSTM"] if personal() else MODELS,
+        "horizons": [1] if personal() else HORIZONS,
+        "ranges": RANGES,
+    }
 
 
 @lru_cache(maxsize=24)
@@ -173,7 +184,91 @@ def parameters(args):
     return symbol, other, model, int(days), int(horizon)
 
 
+def private_snapshot(symbol, days):
+    provider = PersonalYahoo(os.getenv("NSE_CALENDAR"))
+    with transaction() as db:
+        info = sql(
+            db,
+            """SELECT p.*,s.source FROM private_feed p JOIN stocks s
+            ON p.symbol=s.symbol WHERE p.symbol=?""",
+            symbol,
+        ).fetchone()
+        if info is None or info["source"] != provider.name:
+            raise RuntimeError("No verified history")
+        bars = read_bars(db, symbol).loc[info["first_session"] :]
+    meta = json.loads(info["metadata"])
+    if (
+        meta["ticker"] != symbol + ".NS"
+        or meta["currency"] != "INR"
+        or meta["exchange"] != "NSE"
+    ):
+        raise RuntimeError("Invalid instrument")
+    latest = bars.index[-1].date()
+    stamp = now()
+    expected = provider.latest_completed(stamp)
+    missing = provider.sessions(bars.index[0].date(), expected).difference(bars.index)
+    stale = latest < expected
+    rows = indicators(bars).tail(days).round(4).reset_index(names="session")
+    rows["session"] = rows.session.dt.strftime("%Y-%m-%d")
+    rows = rows.astype(object).where(rows.notna(), None)
+    rows = rows.to_dict("records")
+    stock = dict(
+        symbol=symbol,
+        source=provider.name,
+        basis=provider.basis,
+        refresh=info["refreshed"],
+        latest=rows[-1],
+        stale=stale,
+        rows=rows,
+        name=meta["name"],
+        market_time=meta["market_time"],
+        missing=missing.strftime("%Y-%m-%d").tolist(),
+        risk=risk(bars.Close.tail(days)),
+    )
+    return stock, bars, provider, stamp
+
+
+@lru_cache(maxsize=8)
+def private_replay(symbol, refresh, stale, minute):
+    from legacy import replay
+
+    stock, bars, calendar, stamp = private_snapshot(symbol, max(RANGES))
+    if stock["refresh"] != refresh or stock["stale"] != stale:
+        raise RuntimeError("Data changed during inference")
+    return replay(symbol, bars, calendar, stamp, stale)
+
+
+def private_dashboard(args):
+    symbol = args.get("symbol", "RELIANCE")
+    days = str(args.get("days", "126"))
+    if (
+        symbol not in STOCKS
+        or days not in map(str, RANGES)
+        or "other" in args
+        or str(args.get("horizon", 1)) != "1"
+        or args.get("model", "Original Bi-LSTM") != "Original Bi-LSTM"
+    ):
+        raise ValueError("Invalid selection")
+    stock, _, _, stamp = private_snapshot(symbol, int(days))
+    try:
+        model = private_replay(
+            symbol, stock["refresh"], stock["stale"], int(stamp.timestamp() // 60)
+        )
+    except Exception as exc:
+        app.logger.warning("Legacy inference unavailable: %s", type(exc).__name__)
+        model = {
+            "forecast": None,
+            "history": [],
+            "reason": "Original model or preprocessing unavailable.",
+        }
+    return dict(
+        stock=stock, model=model, days=len(stock["rows"]), horizon=1, private=True
+    )
+
+
 def dashboard(args):
+    if personal():
+        return private_dashboard(args)
     symbol, other, model, days, horizon = parameters(args)
     minute = int(time.time() // 60)
     stock, rows, close, by_horizon, log = snapshot(symbol, minute)
@@ -213,10 +308,26 @@ def data():
         return jsonify(dashboard(request.args))
     except ValueError:
         return jsonify(error="Choose supported symbols, model, horizon and range."), 400
+    except (RuntimeError, KeyError):
+        return jsonify(
+            error="No verified history available. Run python jobs.py refresh and retry."
+        ), 503
+
+
+@app.post("/predict")
+def predict():
+    if not personal():
+        return jsonify(error="Private endpoint only"), 404
+    ticker = request.form.get("ticker", "")
+    if not ticker.endswith(".NS") or ticker[:-3] not in STOCKS:
+        return jsonify(error="Choose a supported NSE ticker."), 400
+    return jsonify(private_dashboard({"symbol": ticker[:-3]}))
 
 
 @app.post("/api/research")
 def research():
+    if personal():
+        return jsonify(error="Research disabled during recovery."), 503
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
         return jsonify(error="Cross-site request rejected"), 403
     body = request.get_json()
