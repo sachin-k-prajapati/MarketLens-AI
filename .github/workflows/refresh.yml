@@ -1,0 +1,26 @@
+name: Refresh and resolve
+on:
+  schedule:
+    - cron: '19 12 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: marketlens-daily
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python jobs.py run
+        env:
+          PRODUCTION: '1'
+          DATABASE_URL: ${{ secrets.MARKETLENS_DATABASE_URL }}
+          OPENBLAS_NUM_THREADS: '1'

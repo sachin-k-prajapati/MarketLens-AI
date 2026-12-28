@@ -1,110 +1,51 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NIFTY 30 Trading Dashboard</title>
-    <link rel="icon" href="./static/favicon-32x32.png" type="image/x-icon">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link href="/static/css/styles.css" rel="stylesheet">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/favicon-32x32.png">
+  <title>MarketLens AI · Market research</title>
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script src="/static/js/dashboard.js" defer></script>
 </head>
 <body>
-    <nav class="navbar navbar-expand-lg">
-        <div class="container">
-            <a class="navbar-brand" href="/">
-                <i class="fas fa-chart-line me-2"></i>NIFTY 30 Trading Dashboard
-            </a>
+<aside>
+  <a class="brand" href="#overview"><i aria-hidden="true"></i>MarketLens<span>AI</span></a>
+  <nav aria-label="Research views">
+    <a href="#overview"><b aria-hidden="true">⊞</b>Overview</a>
+    <a href="#analytics"><b aria-hidden="true">⌁</b>Stock analytics</a>
+    <a href="#forecast"><b aria-hidden="true">↗</b>Forecast explorer</a>
+    <a href="#performance"><b aria-hidden="true">▥</b>Performance</a>
+    <a href="#compare"><b aria-hidden="true">⇄</b>Compare</a>
+    <a href="#research"><b aria-hidden="true">✧</b>Research copilot</a>
+    <a href="#methodology"><b aria-hidden="true">◎</b>Methodology</a>
+  </nav>
+  <div class="foot">Educational research only.<br>Investing involves risk.</div>
+</aside>
+<main>
+  <header>
+    <div><span id="source">Market data</span><span id="fresh"></span></div>
+    <label class="search"><span aria-hidden="true">⚲</span>
+      <input type="search" id="search" placeholder="Search stocks" aria-label="Search supported stocks" autocomplete="off">
+    </label>
+    <div id="suggestions" hidden></div>
+  </header>
+  <div class="workspace">
+    <div id="status" role="status">Loading market data…</div>
+    <section id="controls" hidden>
+      <div class="heading">
+        <div><h1 id="title">Market overview</h1><small id="caption"></small></div>
+        <div class="selection">
+          <label>Stock<select id="symbol">{% for id, name in stocks.items() %}<option value="{{ id }}" data-name="{{ name }}">{{ id }}</option>{% endfor %}</select></label>
+          <label>Range<select id="days">{% for n, label in [(21,'1M'),(63,'3M'),(126,'6M'),(252,'1Y'),(504,'2Y')] %}<option value="{{ n }}" {% if n==126 %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+          <label>Model<select id="model">{% for m in models %}<option {% if m=='Ridge' %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+          <label>Horizon<select id="horizon"><option value="1">1 session</option><option value="5">5 sessions</option></select></label>
         </div>
-    </nav>
-
-    <div class="container py-5">
-        <div class="row justify-content-center">
-            <div class="col-lg-8">
-                <div class="card fade-in">
-                    <div class="card-header bg-primary text-white">
-                        <h2 class="mb-0 text-center">
-                            <i class="fas fa-robot me-2"></i>AI Stock Prediction & Analysis
-                        </h2>
-                    </div>
-                    <div class="card-body">
-                        <form action="/predict" method="post">
-                            <div class="mb-4">
-                                <label for="ticker" class="form-label fw-bold text-white">Select a NIFTY 30 Stock:</label>
-                                <select class="form-select form-select-lg" id="ticker" name="ticker" required>
-                                    <option value="">-- Choose a Stock --</option>
-                                    {% for ticker in tickers %}
-                                        <option value="{{ ticker }}">{{ ticker }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <button type="submit" class="btn btn-primary btn-lg w-100">
-                                <i class="fas fa-chart-bar me-2"></i>Analyze & Predict
-                            </button>
-                        </form>
-
-                        {% if error %}
-                        <div class="alert alert-danger mt-4 fade-in">
-                            <i class="fas fa-exclamation-triangle me-2"></i>
-                            <strong>Error:</strong> {{ error }}
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="card-footer text-muted text-center">
-                        <small>AI-powered predictions with Technical-indicators' Analysis</small>
-                    </div>
-                </div>
-
-                <div class="card mt-4 fade-in" style="animation-delay: 0.2s">
-                    <div class="card-header">
-                        <h4 class="mb-0 text-center">
-                            <i class="fas fa-lightbulb me-2"></i>How It Works
-                        </h4>
-                    </div>
-                    <div class="card-body">
-                        <div class="row">
-                            <div class="col-md-4">
-                                <div class="feature-card text-center p-3">
-                                    <div class="feature-icon mb-3">
-                                        <i class="fas fa-chart-line fa-2x text-primary"></i>
-                                    </div>
-                                    <h5>Technical Analysis</h5>
-                                    <p class="small text-muted">Advanced indicators and pattern recognition</p>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="feature-card text-center p-3">
-                                    <div class="feature-icon mb-3">
-                                        <i class="fas fa-brain fa-2x text-primary"></i>
-                                    </div>
-                                    <h5>AI Prediction</h5>
-                                    <p class="small text-muted">Machine learning models trained on historical data</p>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="feature-card text-center p-3">
-                                    <div class="feature-icon mb-3">
-                                        <i class="fas fa-bullseye fa-2x text-primary"></i>
-                                    </div>
-                                    <h5>Accuracy Tracking</h5>
-                                    <p class="small text-muted">7-day performance metrics with confidence scores</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <footer class="py-4 mt-4">
-        <div class="container text-center">
-            <p class="mb-0 text-muted">© 2025 NIFTY 30 Trading Dashboard | AI-Powered Market Analysis</p>
-        </div>
-    </footer>
-
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="/static/js/dashboard.js"></script>
+      </div>
+    </section>
+    <div id="content"></div>
+    <footer>Educational use only. Forecasts are uncertain. No investment advice.</footer>
+  </div>
+</main>
 </body>
 </html>

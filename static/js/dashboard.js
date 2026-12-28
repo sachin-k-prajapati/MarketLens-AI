@@ -1,142 +1,352 @@
-function renderAccuracyChart(accuracyData) {
-    // Create trend indicators
-    const trendMarkers = accuracyData.trends.map(trend => 
-        trend > 0 ? 'arrow-up' : 'arrow-down'
-    );
-    
-    const trace1 = {
-        x: accuracyData.dates,
-        y: accuracyData.actual,
-        name: 'Actual',
-        line: {color: '#4a6bff', width: 3},
-        mode: 'lines+markers',
-        marker: {
-            size: 8,
-            color: '#4a6bff',
-            line: {width: 1, color: 'white'}
-        }
+"use strict";
+const $ = id => document.getElementById(id);
+const params = () => Object.fromEntries(["symbol","other","days","model","horizon"].map(k => [k,$(k).value]));
+const num = (n,d=2) => n == null ? "—" : n.toLocaleString("en-IN",{minimumFractionDigits:d,maximumFractionDigits:d});
+const money = n => n == null ? "—" : "₹"+num(n);
+const percent = n => n == null ? "—" : num(n)+"%";
+const signed = n => (n>0?"+":"")+percent(n);
+const tone = n => n>=0 ? "up":"down";
+const date = s => new Date(s).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+const utc = s => new Date(s).toISOString().slice(0,19).replace("T"," ")+" UTC";
+const escape = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const titles = {overview:"Market overview",analytics:"Stock analytics",forecast:"Forecast explorer",
+  performance:"Forecast performance",compare:"Stock comparison",research:"Research copilot",methodology:"Methodology"};
+const colors = ["#007f73","#436bc8","#d58629","#8a60b3"];
+let data, controller, view, chartMode="Candles", overlay="None", chartObserver;
+const choices = [...$("symbol").options];
+const other = document.createElement("select");
+other.id="other";
+other.setAttribute("aria-label","Comparison stock");
+other.replaceChildren(...choices.map(o => o.cloneNode(true)));
+other.value="TCS";
+other.hidden=true;
+$("controls").append(other);
+
+function search(){
+  const query=$("search").value.trim().toLowerCase();
+  const found=choices.filter(o=>o.value.toLowerCase().includes(query)||o.dataset.name.toLowerCase().includes(query));
+  $("suggestions").hidden=!query;
+  $("suggestions").replaceChildren(...found.map(o=>{
+    const item=document.createElement("button");
+    item.textContent=o.value+" · "+o.dataset.name;
+    item.onclick=()=>{
+      $("symbol").value=o.value;
+      $("search").value="";
+      $("suggestions").hidden=true;
+      load();
     };
-    
-    const trace2 = {
-        x: accuracyData.dates,
-        y: accuracyData.predicted,
-        name: 'Predicted',
-        line: {color: '#10b981', width: 3},
-        mode: 'lines+markers',
-        marker: {
-            size: 8,
-            color: '#10b981',  // Single color
-            line: {width: 1, color: 'white'}
-        }
-    };
-    
-    const layout = {
-        margin: {t: 0, b: 30, l: 40, r: 20},
-        showlegend: false,
-        paper_bgcolor: 'rgba(0,0,0,0)',
-        plot_bgcolor: 'rgba(0,0,0,0)',
-        xaxis: {
-            showgrid: false,
-            tickfont: {size: 10, color: '#94a3b8'}
-        },
-        yaxis: {
-            showgrid: true,
-            gridcolor: 'rgba(74, 107, 255, 0.1)',
-            tickfont: {size: 10, color: '#94a3b8'}
-        },
-        hovermode: 'x unified',
-        hoverlabel: {
-            bgcolor: 'rgba(20, 26, 45, 0.9)',
-            font: {color: 'white'}
-        },
-        transition: {
-            duration: 500,
-            easing: 'cubic-in-out'
-        }
-    };
-    
-    Plotly.newPlot(
-        document.querySelector('.accuracy-chart'),
-        [trace1, trace2],
-        layout,
-        {displayModeBar: false}
-    );
-    
-    // Add smooth animation on load
-    // Plotly.animate(
-    //     document.querySelector('.accuracy-chart'),
-    //     {
-    //         data: [{y: accuracyData.actual}, {y: accuracyData.predicted}],
-    //         traces: [0, 1],
-    //         layout: {}
-    //     },
-    //     {
-    //         transition: {
-    //             duration: 1000,
-    //             easing: 'cubic-in-out'
-    //         },
-    //         frame: {
-    //             duration: 500,
-    //             redraw: false
-    //         }
-    //     }
-    // );
+    return item;
+  }));
+  if(!found.length) $("suggestions").textContent="No supported stock found";
+}
+$("search").addEventListener("input",search);
+$("search").addEventListener("keydown",e=>{
+  if(e.key==="Enter") $("suggestions").querySelector("button")?.click();
+  if(e.key==="Escape") $("suggestions").hidden=true;
+});
+document.addEventListener("click",e=>{
+  if(!e.target.closest(".search,#suggestions")) $("suggestions").hidden=true;
+});
+for(const select of document.querySelectorAll("select")) select.onchange=load;
+
+async function load(){
+  if(other.value===$("symbol").value) other.value=choices.find(o=>o.value!==$("symbol").value).value;
+  controller?.abort();
+  controller=new AbortController();
+  const {signal}=controller;
+  $("status").textContent="Loading market data…";
+  $("content").setAttribute("aria-busy","true");
+  try{
+    const res=await fetch("/api/dashboard?"+new URLSearchParams(params()),{signal});
+    const result=await res.json();
+    if(!res.ok) throw Error(result.error);
+    data=result;
+    $("status").textContent="";
+    $("controls").hidden=false;
+    render();
+  }catch(err){
+    if(signal.aborted) return;
+    $("content").replaceChildren();
+    $("status").textContent="Market data unavailable. ";
+    const retry=document.createElement("button");
+    retry.textContent="Retry";
+    retry.onclick=load;
+    $("status").append(retry);
+  }finally{
+    if(!signal.aborted) $("content").removeAttribute("aria-busy");
+  }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    // Initialize tooltips
-    const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-    tooltipTriggerList.map(function (tooltipTriggerEl) {
-        return new bootstrap.Tooltip(tooltipTriggerEl);
-    });
+function summary(s){
+  const r=s.risk, last=s.latest;
+  const daily=last.Price_Change*100;
+  return `<div class="metrics">
+    <div><small>Last close</small><strong>${money(last.Close)}</strong><small class="${tone(daily)}">${signed(daily)} last session</small></div>
+    <div><small>Period return</small><strong class="${tone(r.change)}">${signed(r.change)}</strong><small>${data.days} sessions</small></div>
+    <div><small>Annualized volatility</small><strong>${percent(r.volatility)}</strong><small>Daily log returns</small></div>
+    <div><small>Max drawdown</small><strong class="down">${percent(r.drawdown)}</strong><small>Peak to trough</small></div></div>`;
+}
 
-    // Make 3D plot responsive
-    function resizePlots() {
-        if (typeof Plotly !== 'undefined') {
-            const plotContainers = document.querySelectorAll('.chart-container');
-            plotContainers.forEach(container => {
-                if (container.querySelector('.plotly-graph-div')) {
-                    Plotly.Plots.resize(container.querySelector('.plotly-graph-div'));
-                }
-            });
-        }
+function panel(title,body,extra=""){
+  return `<article class="panel"><div class="bar"><h2>${title}</h2>${extra}</div>${body}</article>`;
+}
+function table(headers,rows){
+  return `<div class="scroll"><table><thead><tr>${headers.map(h=>"<th>"+h+"</th>").join("")}</tr></thead>
+    <tbody>${rows.join("")}</tbody></table></div>`;
+}
+function row(items,selected=false){
+  return `<tr class="${selected?"selected":""}">${items.map(v=>"<td>"+v+"</td>").join("")}</tr>`;
+}
+function chart(title,tabs=""){
+  return panel(title,'<div class="chart"><canvas tabindex="0" aria-label="'+title+' chart. Use arrow keys for values."></canvas><div class="tip" hidden></div></div><div class="legend"></div>',tabs);
+}
+function buttons(values,active,key){
+  return '<div class="tabs">'+values.map(v=>`<button data-${key}="${v}" class="${v===active?"active":""}">${v}</button>`).join("")+'</div>';
+}
+
+function forecast(){
+  const m=data.model, f=m.forecast, estimated=(f.point/f.origin-1)*100;
+  const interval=f.low==null?"Insufficient calibration data":`<small>Estimated 90% interval</small>
+    <div class="track"><i></i></div>
+    <div class="spread value"><span>${money(f.low)}</span><span>${money(f.high)}</span></div>`;
+  return panel("Forecast",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
+    <div class="big">${money(f.point)}</div><span class="${tone(estimated)} value">${signed(estimated)}</span> <small>vs. last close</small>
+    <div class="range">${interval}</div>
+    <div class="spread"><span class="muted">Target session</span><b>${date(f.target)}</b></div>
+    <div class="line spread"><span class="muted">Test MAE</span><b>${money(m.metrics.mae)}</b></div>
+    <div class="line spread"><span class="muted">Interval coverage</span><b>${percent(m.metrics.coverage)}</b></div>
+    ${view==="overview"?'<a href="#forecast" class="action">Explore forecast →</a>':
+      `<p class="line muted">Cutoff ${f.cutoff} · Version ${m.version}<br>Generated ${utc(m.generated)}<br>${m.calibration} calibration observations</p>`}`);
+}
+
+function comparison(issued=false){
+  const rows=data.models.map(m=>{
+    const v=issued?m.issued:m.metrics;
+    return row([`<button data-model="${m.name}">${m.name}</button>`,v?.n??0,money(v?.mae),money(v?.rmse),percent(v?.mape),
+      percent(v?.direction),percent(v?.coverage),v?.skill==null?"—":`<span class="${tone(v.skill)}">${signed(v.skill)}</span>`,
+      ...(issued?[m.pending]:[])],m.name===data.model.name);
+  });
+  const m=data.model.metrics;
+  return panel(issued?"Issued forecasts":"Model comparison",table(["Model","Samples","MAE","RMSE","MAPE","Direction","Coverage","MAE improvement",...(issued?["Pending"]:[])],rows)
+    +`<p class="muted line">${issued?"Current versions · Resolved forecasts only. Pending forecasts have no observed outcome.":date(m.start)+" – "+date(m.end)+" · Held-out backtest. Improvement measures MAE reduction against persistence."}</p>`,
+    issued?"":'<a href="#performance">View performance →</a>');
+}
+
+function analytics(){
+  const {latest:l,rows}=data.stock;
+  const signals=[["RSI (14)",l.RSI],["MACD",l.MACD],["Signal (9)",l.MACD_SIGNAL],["SMA (50)",l.SMA_50],["Upper band",l.BB_UPPER],["Lower band",l.BB_LOWER],["ATR (14)",l.ATR]];
+  return summary(data.stock)+`<div class="grid">${chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode")+buttons(["None","SMA","Bands"],overlay,"overlay"))}
+    ${panel("Technical indicators",signals.map(([name,value])=>`<div class="spread line"><span>${name}</span><b>${num(value)}</b></div>`).join(""))}</div>`
+    +panel("Historical OHLCV",table(["Session","Open","High","Low","Close","Volume"],rows.slice().reverse().map(r=>row([date(r.session),money(r.Open),money(r.High),money(r.Low),money(r.Close),num(r.Volume,0)]))));
+}
+
+function explanation(){
+  const m=data.model;
+  if(!m.explanation.length) return panel("Model explanation",m.name==="Persistence"?"The last observed close is carried forward.":"Feature attribution is unavailable for this neural network.");
+  return panel("Feature contributions",`<p class="muted">Intercept ${signed(m.base)}. Contributions add to the predicted return in percentage points. Inputs use the transformed features before standardization. These values describe model behavior.</p>`+
+    table(["Input","Value","Contribution (pp)"],m.explanation.map(e=>row([e.name,num(e.value,4),`<span class="${tone(e.impact)}">${e.impact>0?"+":""}${num(e.impact,4)}</span>`]))));
+}
+
+function ledger(){
+  const records=data.ledger;
+  const body=records.length?table(["Target","Model","Version","Issued (UTC)","Estimate","Actual","Error","Direction","Covered","Status"],
+    records.map(r=>row([r.target,r.model,r.version,utc(r.generated).slice(0,-4),money(r.point),money(r.actual),money(r.error),
+      r.correct==null?"—":r.correct?"Yes":"No",r.covered==null?"—":r.covered?"Yes":"No",r.resolved?"Resolved":"Pending"]))):
+    "<p>No forecasts were issued before a target session for this selection.</p>";
+  return panel("Forecast ledger",body,'<small>Latest 100 records</small>');
+}
+
+function peerView(){
+  const peer=other.cloneNode(true);
+  peer.id="peer";
+  peer.hidden=false;
+  peer.querySelectorAll("option").forEach(o=>o.disabled=o.value===data.stock.symbol);
+  const stocks=[data.stock,data.other];
+  return chart("Indexed returns",'<label>Compare with '+peer.outerHTML+'</label>')+
+    panel("Risk and return",table(["Stock","Close","Return","Volatility","Drawdown"],stocks.map(s=>row([
+      s.name,money(s.latest.Close),signed(s.risk.change),percent(s.risk.volatility),percent(s.risk.drawdown)]))));
+}
+function research(){
+  return panel("Ask about "+data.stock.symbol,`<p class="muted">Uses the selected stock, model, range and horizon. Compare with <select id="peer" aria-label="Comparison stock">${other.innerHTML}</select></p>
+    <form id="question"><textarea aria-label="Research question" required maxlength="400" placeholder="How reliable has this model been?"></textarea>
+    <div class="tabs">${["Explain the forecast","Compare volatility","Which model performed better?","Explain RSI and MACD"].map(q=>`<button type="button" data-question="${q}">${q}</button>`).join("")}</div>
+    <button class="primary action" type="submit">Ask copilot</button></form>
+    <div class="answer" role="status"></div>`);
+}
+async function ask(event){
+  event.preventDefault();
+  const button=event.target.querySelector(".primary");
+  const output=document.querySelector(".answer");
+  button.disabled=true;
+  output.textContent="Checking the selected evidence…";
+  try{
+    const result=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...params(),question:event.target.querySelector("textarea").value})});
+    const answer=await result.json();
+    if(!result.ok) throw Error(answer.error);
+    output.innerHTML=`<h2 class="line">${escape(answer.label)}</h2>${answer.sections.map(s=>"<p>"+escape(s)+"</p>").join("")}
+      <small>${answer.evidence.map(s=>escape(s.symbol+" · "+s.source+" · "+s.session+" · refreshed "+utc(s.refreshed))).join("<br>")}<br>
+      Model ${answer.version} · generated ${utc(answer.generated)}</small>`;
+  }catch(e){output.textContent=e.message}finally{button.disabled=false}
+}
+function methodology(){
+  const m=data.model;
+  return panel("Data and limitations",`<div class="prose">
+    <p>${escape(data.stock.source)} · ${escape(data.stock.basis)}. Demo weekdays ignore NSE holidays. Simulations cannot establish real-world performance. Prices are end-of-session values.</p>
+    <h2>Forecasting</h2><p>Persistence repeats the last close. Ridge and boosted trees use the latest 15 transformed features. The Bi-LSTM reads a 60-session window in both directions. Each horizon predicts a direct return from the last observed close. Training ended ${m.metadata.cutoff}.</p>
+    <h2>Evaluation</h2><p>Residuals through ${m.metadata.validation_end} set the 5th and 95th percentile bounds. The later holdout uses rolling origins with frozen weights. Coverage measures the fraction of outcomes inside the bounds. Changing market conditions can reduce coverage.</p>
+    <p>MAE averages absolute errors. RMSE emphasizes larger errors. MAPE averages absolute percentage errors. Direction compares the signs of predicted and actual changes, including ties. Positive improvement indicates lower MAE than persistence.</p>
+    <h2>Accountability</h2><p>Only forecasts recorded before the next session enter the ledger. The scheduled job resolves them when the target observation becomes available. Backtests are retrospective.</p>
+    <h2>Research copilot</h2><p>With a configured provider the model selects evidence. The application computes and renders all figures. The fallback selects evidence using keywords.</p></div>`);
+}
+
+function drawChart(){
+  const canvas=document.querySelector("canvas"), tip=document.querySelector(".tip");
+  const ctx=canvas.getContext("2d");
+  const prices=["overview","analytics"].includes(view);
+  const candles=prices && chartMode==="Candles";
+  const history=prices?data.stock.rows:view==="compare"?data.stock.rows:data.model.history;
+  const dates=history.map(r=>r.session||r.target);
+  const lines=[];
+  const series=(name,values,color=colors[lines.length])=>lines.push({name,values,color});
+  if(prices){
+    if(!candles) series("Close",history.map(r=>r.Close));
+    if(view==="analytics" && overlay==="SMA") series("SMA (50)",history.map(r=>r.SMA_50),colors[1]);
+    if(view==="analytics" && overlay==="Bands"){
+      series("Upper band",history.map(r=>r.BB_UPPER),colors[2]);
+      series("Lower band",history.map(r=>r.BB_LOWER),colors[3]);
     }
-
-    // Initial resize
-    resizePlots();
-    
-    // Resize on window change
-    window.addEventListener('resize', resizePlots);
-    
-    // Smooth scroll for anchor links
-    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-        anchor.addEventListener('click', function (e) {
-            e.preventDefault();
-            document.querySelector(this.getAttribute('href')).scrollIntoView({
-                behavior: 'smooth'
-            });
-        });
-    });
-
-    // Animate metric cards on scroll
-    const observerOptions = {
-        threshold: 0.1
-    };
-
-    const observer = new IntersectionObserver((entries) => {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                entry.target.classList.add('fade-in');
-                observer.unobserve(entry.target);
-            }
-        });
-    }, observerOptions);
-
-    document.querySelectorAll('.metric-card').forEach(card => {
-        observer.observe(card);
-    });
-
-    if (typeof accuracyData !== 'undefined') {
-        renderAccuracyChart(accuracyData);
+  }else if(view==="compare"){
+    for(const stock of [data.stock,data.other]){
+      const byDate=new Map(stock.rows.map(r=>[r.session,r.Close]));
+      const start=byDate.get(dates[0]);
+      series(stock.symbol,dates.map(d=>100*byDate.get(d)/start));
     }
-});
+  }else{
+    series("Actual",history.map(r=>r.actual));
+    series("Predicted",history.map(r=>r.point));
+  }
+  const values=lines.flatMap(l=>l.values);
+  if(candles) values.push(...history.flatMap(r=>[r.Low,r.High]));
+  const top=Math.max(...values), bottom=Math.min(...values);
+  const pad=(top-bottom||1)*.06, max=top+pad, min=bottom-pad;
+  const legend=document.querySelector(".legend");
+  for(const item of [...(candles?[{name:"Up",color:"#008878"},{name:"Down",color:"#cf5963"}]:[]),
+                     ...lines,...(prices?[{name:"Volume",color:"#9cb4c5"}]:[])]){
+    const label=document.createElement("span"), dot=document.createElement("i");
+    dot.style.background=item.color;
+    label.append(dot,item.name);
+    legend.append(label);
+  }
+  let index=-1;
+  function paint(){
+    const width=canvas.clientWidth,height=canvas.clientHeight,scale=window.devicePixelRatio||1;
+    canvas.width=width*scale;
+    canvas.height=height*scale;
+    ctx.scale(scale,scale);
+    const right=width-66, baseline=height-(prices?76:30);
+    const step=(right-6)/history.length;
+    const x=i=>6+(i+.5)*step;
+    const y=v=>10+(baseline-10)*(max-v)/(max-min);
+    ctx.font="11px Segoe UI, sans-serif";
+    ctx.fillStyle="#5b6c7e";
+    for(let k=0;k<=5;k++){
+      const value=min+(max-min)*k/5;
+      ctx.fillStyle="#e2e9ee";
+      ctx.fillRect(0,y(value),right,1);
+      ctx.fillStyle="#5b6c7e";
+      ctx.fillText(num(value,1),right+7,y(value)+4);
+    }
+    const ticks=width<450?3:5;
+    for(let k=0;k<ticks;k++){
+      const i=Math.round(k*(history.length-1)/(ticks-1));
+      const label=date(dates[i]).split(" ").slice(0,2).join(" ");
+      ctx.fillText(label,Math.max(0,x(i)-18),height-6);
+    }
+    const maxVol=prices?Math.max(...history.map(r=>r.Volume)):0;
+    if(prices) history.forEach((r,i)=>{
+      const rise=r.Close>=r.Open;
+      const w=Math.max(1,step*.7);
+      ctx.fillStyle=rise?"#9fd4cd":"#e8b3bb";
+      const h=36*r.Volume/(maxVol||1);
+      ctx.fillRect(x(i)-w/2,height-25-h,w,h);
+      if(candles){
+        ctx.fillStyle=rise?"#008878":"#cf5963";
+        ctx.fillRect(x(i)-.5,y(r.High),1,y(r.Low)-y(r.High));
+        ctx.fillRect(x(i)-w/2,y(Math.max(r.Close,r.Open)),w,Math.max(1,Math.abs(y(r.Close)-y(r.Open))));
+      }
+    });
+    for(const line of lines){
+      ctx.beginPath();
+      line.values.forEach((v,i)=>i?ctx.lineTo(x(i),y(v)):ctx.moveTo(x(i),y(v)));
+      ctx.lineWidth=1.8;
+      ctx.strokeStyle=line.color;
+      ctx.stroke();
+    }
+    tip.hidden=index<0;
+    if(index<0) return;
+    ctx.fillStyle="#708698";
+    ctx.fillRect(x(index),0,1,height-20);
+    const r=history[index];
+    tip.textContent=date(dates[index])+"\n"+(prices?
+      "Open "+money(r.Open)+"\nHigh "+money(r.High)+"\nLow "+money(r.Low)+"\nClose "+money(r.Close)+"\nVolume "+num(r.Volume,0):
+      lines.map(l=>l.name+" "+(view==="compare"?num(l.values[index]):money(l.values[index]))).join("\n"));
+    tip.style.left=Math.max(0,x(index)>width/2?x(index)-tip.offsetWidth-10:x(index)+10)+"px";
+    canvas.setAttribute("aria-label",tip.textContent);
+  }
+  canvas.onpointermove=e=>{
+    index=Math.min(history.length-1,Math.max(0,Math.floor((e.offsetX-6)*history.length/(canvas.clientWidth-72))));
+    paint();
+  };
+  canvas.onpointerleave=()=>{index=-1;paint()};
+  canvas.onkeydown=e=>{
+    if(!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    index=Math.min(history.length-1,Math.max(0,index+(e.key==="ArrowRight"?1:-1)));
+    paint();
+  };
+  chartObserver=new ResizeObserver(paint);
+  chartObserver.observe(canvas);
+}
+
+function render(){
+  if(!data) return;
+  chartObserver?.disconnect();
+  view=location.hash.slice(1);
+  if(!Object.hasOwn(titles,view)) view="overview";
+  document.querySelectorAll("nav a").forEach(a=>{
+    if(a.hash==="#"+view) a.setAttribute("aria-current","page");
+    else a.removeAttribute("aria-current");
+  });
+  const s=data.stock;
+  $("source").textContent=s.source;
+  $("fresh").textContent=(s.stale?"Stale · ":"")+"Updated "+utc(s.refresh);
+  $("fresh").classList.toggle("stale",s.stale);
+  $("title").textContent=titles[view];
+  $("caption").textContent=s.name+" · "+s.symbol+".NS · "+date(s.latest.session)+" · "+s.basis;
+  const pages={
+    overview:()=>summary(s)+`<div class="grid">${chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"))}${forecast()}</div>`+comparison(),
+    analytics, forecast:()=>`<div class="grid">${chart("Actual vs. predicted · backtest")}${forecast()}</div>`+explanation(),
+    performance:()=>comparison()+comparison(true)+ledger(), compare:peerView, research, methodology
+  };
+  $("content").innerHTML=pages[view]();
+  const marker=document.querySelector(".track i");
+  const f=data.model.forecast;
+  if(marker) marker.style.left=Math.min(100,Math.max(0,100*(f.point-f.low)/(f.high-f.low||1)))+"%";
+  if($("peer")){
+    $("peer").value=other.value;
+    $("peer").onchange=()=>{other.value=$("peer").value;load()};
+  }
+  if($("question")) $("question").onsubmit=ask;
+  if(document.querySelector("canvas")) drawChart();
+}
+$("content").onclick=e=>{
+  const b=e.target.closest("button");
+  if(!b) return;
+  if(b.dataset.model){$("model").value=b.dataset.model;load()}
+  if(b.dataset.mode){chartMode=b.dataset.mode;render()}
+  if(b.dataset.overlay){overlay=b.dataset.overlay;render()}
+  if(b.dataset.question) document.querySelector("textarea").value=b.dataset.question;
+};
+window.onhashchange=()=>{render();window.scrollTo(0,0)};
+load();

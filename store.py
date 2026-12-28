@@ -1,0 +1,83 @@
+"""One connection per transaction. SQLite is for local development only."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+import sqlite3
+
+from dotenv import load_dotenv
+from market import ROOT
+
+load_dotenv(ROOT / ".env")
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def connection():
+    url = os.getenv("DATABASE_URL")
+    if url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        return psycopg.connect(
+            url,
+            row_factory=dict_row,
+            connect_timeout=8,
+            options="-c statement_timeout=30000 -c timezone=UTC",
+        )
+    if os.getenv("PRODUCTION") == "1":
+        raise RuntimeError("Production requires DATABASE_URL")
+    db = sqlite3.connect(os.getenv("LOCAL_DB", ROOT / "marketlens.db"), timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    return db
+
+
+def sql(db, statement, *args):
+    if not isinstance(db, sqlite3.Connection):
+        statement = statement.replace("?", "%s")
+    return db.execute(statement, args)
+
+
+@contextmanager
+def transaction(write=False):
+    db = connection()
+    try:
+        with db:
+            if write:
+                if isinstance(db, sqlite3.Connection):
+                    db.execute("BEGIN IMMEDIATE")
+                elif not db.execute(
+                    "SELECT pg_try_advisory_xact_lock(716924)"
+                ).fetchone()["pg_try_advisory_xact_lock"]:
+                    raise RuntimeError("Another market job is active")
+            yield db
+    finally:
+        db.close()
+
+
+def migrate():
+    with transaction(write=True) as db:
+        for path in sorted((ROOT / "migrations").glob("*.sql")):
+            for statement in path.read_text().split(";"):
+                if statement.strip():
+                    db.execute(statement)
+
+
+def quota(key, seconds, limit):
+    stamp = int(now().timestamp())
+    expiry = stamp - stamp % seconds + seconds
+    with transaction() as db:
+        sql(db, "DELETE FROM quotas WHERE expires <= ?", stamp)
+        row = sql(
+            db,
+            """INSERT INTO quotas VALUES (?,?,1)
+            ON CONFLICT(bucket) DO UPDATE SET calls=quotas.calls+1
+            WHERE quotas.calls < ? RETURNING calls""",
+            f"{key}:{expiry}",
+            expiry,
+            limit,
+        ).fetchone()
+        return row is not None

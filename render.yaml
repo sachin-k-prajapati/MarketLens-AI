@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: marketlens-ai
+    runtime: python
+    region: singapore
+    plan: free
+    branch: upgrade/marketlens-ai
+    buildCommand: pip install -r requirements.txt && python jobs.py run
+    startCommand: gunicorn --threads 4 --workers 1 --timeout 60 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /ready
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: PRODUCTION
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
