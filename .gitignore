@@ -15,7 +15,8 @@ myenv/
 *.sqlite*
 private/
 artifacts/*
-!artifacts/demo.json
+!artifacts/nse.json
+!artifacts/nse.csv.gz
 .DS_Store
 Thumbs.db
 .vscode/

@@ -1,33 +1,23 @@
-# Forecast evaluation
+# Data and evaluation
 
-The demo generates seeded synthetic INR OHLCV for 18 NSE labels. Each symbol has a stable weekday history starting 4 January 2021. The random innovations, drift and volume are simulated. Results measure this simulation only. The legacy H5/Keras files and pickled scalers lack verifiable data cutoffs and are excluded from serving.
+## Source
 
-## Training and evaluation
+The public study uses [StockIQ OHLC Daily, version 3](https://www.kaggle.com/datasets/dilipreddy12/stockiq-ohlc-daily/versions/3), published by dilipreddy12 on Kaggle under a CC0 label. It is a third-party historical archive of NSE securities. Prices follow the archive's OHLC convention in INR. Corporate action adjustments may differ from another provider. The code license does not determine rights to market data.
 
-`train.py` pools symbols and fits two separate model sets, one per horizon. The target is the direct return `close[t+h] / close[t] - 1`. Multiplying the predicted return plus one by the origin close produces the price. Direct targets avoid recursive error accumulation. The input contains 15 causal features. Close, SMA 12/26/50, Bollinger bounds and 252-session extremes are relative to SMA50. ATR and MACD signal are relative to close. Other inputs include RSI, stochastic, normalized OBV change, daily return and direction. The first 252 observations warm up the features.
+The original `ohlc_5y_daily.parquet` file has SHA-256 `7a8f8e08b99001772fdfaad6a2caf7dbf830ca3406458d59bf87dcd3313415e5`. The repository contains a compressed sample for the 18 symbols in `market.STOCKS`, ordered by instrument and date. Each stock has 1,233 observations between 29 November 2021 and 27 November 2026.
 
-The scaler uses training rows only. Each horizon has these models.
+We excluded 18 March 2025, 8 September 2025 and 15 January 2026 across all stocks because at least one series reported zero volume. The archive omits the 8 November 2026 special session. No prices were interpolated. A horizon counts available observations, which can span a gap. The importer checks the sample digest, dates, volumes and OHLC bounds. A date guard keeps recent observations outside the public study.
 
-- Persistence predicts zero return.
-- Ridge uses the final standardized vector with alpha 30.
-- Gradient boosting uses 40 depth-two trees, rate 0.05 and minimum leaf size 50.
-- Keras Bi-LSTM reads 60 observed rows in both directions, with 16 units per direction and a linear output. Adam uses 0.002, four epochs, batches of 128 and no shuffling. Seed 42. Bidirectionality stays inside the observed input.
+## Experiment
 
-The last training target is 31 December 2025. Validation starts at that origin and ends with targets through 30 June 2026. The test starts at the latter origin. Samples crossing the boundaries are purged. The job evaluates each subsequent origin with fixed weights. The final training samples number 17,856 and 17,784 for horizons one and five respectively. Training checks the JSON export against the original estimators and Keras.
+1. Train on targets through 31 December 2025. Each horizon uses a separate set of weights shared across stocks. Features are computed independently per instrument. The scaler fits only the training inputs.
+2. Calibrate through 30 June 2026. Estimate the 5th and 95th percentiles of return residuals by stock, model and horizon. The resulting ranges are empirical and can miss their nominal 90% coverage.
+3. Freeze weights and replay later observations. There are 103 one-session and 99 five-session targets per stock. Each prediction uses a window ending before its target. The final target is 27 November 2026 for both horizons.
 
-Each symbol, model and horizon uses the 5th and 95th percentiles of validation return residuals. At least 60 are required. The price bounds use the origin close and a floor of zero. Held-out coverage measures the realized fraction inside these bounds. Overlapping forecasts and changing volatility limit interpretation. This is an empirical range with no coverage guarantee.
+The target is the fractional change in the closing price over the horizon. Persistence predicts zero change. Ridge and gradient boosting use the final observation's transformed features. The Bi-LSTM reads 60 observations in both directions within that historical window. The exporter checks predictions against scikit-learn and TensorFlow before writing numeric weights.
 
-## Measured synthetic holdout through 28 December 2026
+The performance view reports mean absolute error, root mean squared error, mean absolute percentage error, direction agreement and interval coverage. A positive MAE improvement means the model beat persistence on the selected sample. Direction treats a flat price as a separate outcome. Price levels make rupee errors larger for expensive stocks. Overlapping five-session windows are dependent.
 
-Equal-weight means of each symbol's MAE in INR and realized coverage. Each symbol contributes 129 one-session and 125 five-session outcomes. Versions d86cce2ba639 and c60ce5c22a51.
+## Scope
 
-| Model | 1-session MAE | Coverage | 5-session MAE | Coverage |
-|---|---:|---:|---:|---:|
-| Persistence | 15.147 | 88.80% | 35.481 | 87.24% |
-| Ridge | 15.159 | 88.76% | 35.657 | 87.29% |
-| Boosted trees | 15.163 | 88.89% | 35.632 | 87.47% |
-| Bi-LSTM | 15.180 | 88.63% | 35.598 | 87.60% |
-
-Persistence won both aggregate comparisons. MAE is mean absolute error. RMSE takes the square root of the mean squared error. MAPE uses absolute errors divided by observed price. Direction compares the signs of price changes, with ties as a separate class. Improvement is 100 times one minus the ratio of model MAE to persistence MAE. It is undefined for a zero baseline error.
-
-Ridge decomposes the return into its intercept and standardized inputs times coefficients. Tree contributions sum the changes in node means along each decision path, weighted by learning rate. This is a path-dependent attribution. It can distribute credit differently across correlated inputs. Both explanations describe the computation, with no causal interpretation. Neural attribution is unavailable.
+The current stock list and historical adjustments can introduce selection and revision bias. Historical replay cannot establish live profitability. The private workflow uses adjusted Yahoo Finance data, separate models and a separate database. Its prices and results never enter the public comparison.

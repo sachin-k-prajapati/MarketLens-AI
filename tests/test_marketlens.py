@@ -9,19 +9,20 @@ import requests
 import jobs
 import research
 from app import app, snapshot
-from market import Demo, PersonalYahoo, START, indicators, risk, validate
+from archive import histories
+from market import PersonalYahoo, indicators, risk, validate
 from predictor import inputs, split, load_artifacts, predict, metrics, evaluate
 from store import transaction, sql, migrate
 
 
 @pytest.fixture(scope="module")
 def bars():
-    return Demo().fetch("RELIANCE", START, date(2026, 12, 28))
+    return histories()["RELIANCE"]
 
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_MODE", "demo")
+    monkeypatch.setenv("DATA_MODE", "archive")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("LOCAL_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("PRODUCTION", "0")
@@ -32,7 +33,7 @@ def db(tmp_path, monkeypatch):
     migrate()
     artifacts = load_artifacts()
     for symbol in ["TCS", "RELIANCE"]:
-        jobs.update(symbol, Demo(), artifacts)
+        jobs.update(symbol, artifacts)
     return artifacts
 
 
@@ -87,7 +88,7 @@ def test_provider_failure(tmp_path, monkeypatch):
 
 
 def test_prefix_and_features(bars):
-    prefix = Demo().fetch("RELIANCE", START, bars.index[-20].date())
+    prefix = bars.iloc[:-19].copy()
     pd.testing.assert_frame_equal(prefix, bars.iloc[:-19])
     _, a = inputs(prefix)
     _, b = inputs(bars)
@@ -119,10 +120,32 @@ def test_split_and_inference(bars, h):
         assert np.isfinite(pred).all()
         if contributions is not None:
             np.testing.assert_allclose(pred, base + contributions.sum(axis=1))
-    result = evaluate(bars, artifact, h, date(2027, 1, 4))
+    result = evaluate(bars, artifact, h)
     assert all(v["metrics"]["n"] == test.sum() for v in result.values())
-    assert result["Persistence"]["forecast"]["point"] == bars.Close.iloc[-1]
+    assert result["Persistence"]["forecast"]["point"] == bars.Close.iloc[-1 - h]
     assert result["Ridge"]["forecast"]["low"] < result["Ridge"]["forecast"]["high"]
+
+
+@pytest.mark.parametrize("symbol", list(jobs.STOCKS))
+def test_each_instrument(symbol):
+    bars = histories()[symbol]
+    assert len(bars) == 1233 and bars.Volume.min() > 0
+    assert "2026-01-15" not in bars.index
+    assert "2026-11-08" not in bars.index
+    for h, artifact in load_artifacts().items():
+        horizon = int(h)
+        result = evaluate(bars, artifact, horizon)
+        _, x = inputs(bars.iloc[:-horizon])
+        for name, (returns, _, _) in predict(x[-1:], artifact).items():
+            forecast = result[name]["forecast"]
+            assert forecast["point"] == round(
+                bars.Close.iloc[-1 - horizon] * (1 + returns[0]), 2
+            )
+            assert forecast["actual"] == bars.Close.iloc[-1]
+            assert all(
+                row["actual"] == bars.Close.loc[row["target"]]
+                for row in result[name]["history"]
+            )
 
 
 def test_metrics():
@@ -135,39 +158,25 @@ def test_metrics():
     assert metrics([]) is None
 
 
-def test_ledger(db, monkeypatch):
-    jobs.update("TCS", Demo(), db)
-    with transaction() as conn:
-        assert sql(conn, "SELECT COUNT(*) n FROM forecasts").fetchone()["n"] == 16
-    monkeypatch.setattr(
-        jobs, "now", lambda: datetime(2026, 12, 29, 14, tzinfo=timezone.utc)
-    )
-    jobs.update("TCS", Demo(), db)
-    jobs.update("TCS", Demo(), db)
-    with transaction() as conn:
-        outcomes = sql(
-            conn, "SELECT * FROM forecasts WHERE resolved IS NOT NULL"
-        ).fetchall()
-        assert len(outcomes) == 4
-        for row in outcomes:
-            assert row["horizon"] == 1
-            assert row["error"] == pytest.approx(abs(row["actual"] - row["point"]))
-            assert row["generated"] < row["resolved"]
+@pytest.mark.parametrize("h", [1, 5])
+def test_blind_replay(bars, h):
+    art = load_artifacts()[str(h)]
+    result = evaluate(bars, art, h)
+    _, x = inputs(bars.iloc[:-h])
+    for name, (returns, _, _) in predict(x[-1:], art).items():
+        f = result[name]["forecast"]
+        assert f["point"] == round(bars.Close.iloc[-1 - h] * (1 + returns[0]), 2)
+        assert f["actual"] == bars.Close.iloc[-1]
+        assert f["cutoff"] < f["target"]
 
 
-@pytest.mark.parametrize("hour, minute, expected", [(0, 1, 8), (3, 45, 0)])
-def test_issue_window(db, monkeypatch, hour, minute, expected):
-    # Start a separate symbol with a previous-day cutoff. 03:45 UTC is 09:15 IST.
-    monkeypatch.setattr(
-        jobs, "now", lambda: datetime(2026, 12, 29, hour, minute, tzinfo=timezone.utc)
-    )
-    jobs.update("INFY", Demo(), db)
-    jobs.update("INFY", Demo(), db)
+def test_archive_integrity(db):
+    jobs.update("TCS", db)
     with transaction() as conn:
-        count = sql(
-            conn, "SELECT COUNT(*) n FROM forecasts WHERE symbol='INFY'"
-        ).fetchone()["n"]
-    assert count == expected
+        assert sql(conn, "SELECT COUNT(*) n FROM evaluations").fetchone()["n"] == 4
+        sql(conn, "UPDATE bars SET volume=1 WHERE symbol='TCS'")
+    with pytest.raises(ValueError, match="pinned"):
+        jobs.update("TCS", db)
 
 
 def test_scheduler_auth(db, monkeypatch):
@@ -257,7 +266,7 @@ def test_rollback(db):
     ["symbol=INVALID", "symbol=TCS&other=TCS", "days=-1", "horizon=2", "model=unknown"],
 )
 def test_invalid_requests(query, monkeypatch):
-    monkeypatch.setenv("DATA_MODE", "demo")
+    monkeypatch.setenv("DATA_MODE", "archive")
     assert app.test_client().get("/api/dashboard?" + query).status_code == 400
 
 
@@ -269,7 +278,10 @@ def test_routes(db):
     assert client.get("/ready").status_code == 503
     data = client.get("/api/dashboard?symbol=TCS&horizon=5&days=21").json
     assert len(data["stock"]["rows"]) == 21 and len(data["models"]) == 4
-    assert len(data["ledger"]) == 4
+    assert (
+        data["historical"]
+        and data["model"]["forecast"]["actual"] == data["stock"]["latest"]["Close"]
+    )
     assert data["model"]["metrics"]["n"] > 60
     assert client.post("/api/research", json={"question": "a" * 401}).status_code == 400
     assert (

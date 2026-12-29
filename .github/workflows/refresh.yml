@@ -1,4 +1,4 @@
-name: Refresh and resolve
+name: Verify NSE archive
 on:
   schedule:
     - cron: '19 12 * * 1-5'
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Resolve outcomes and issue new forecasts
+      - name: Check stored observations and model versions
         env:
           BASE: https://marketlens-ai-sachin.onrender.com
         shell: python
@@ -38,9 +38,9 @@ jobs:
                       token = request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]+"&"+query,
                                       os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
                       response = request(audience+"/"+urllib.parse.quote(symbol, safe=""),token,True)
-                      if not response.get("updated"):
+                      if not response.get("verified"):
                           raise RuntimeError
-                      print(symbol,"updated",flush=True)
+                      print(symbol,"verified",flush=True)
                       break
                   except Exception as error:
                       print(symbol, type(error).__name__, getattr(error,"code",""), flush=True)

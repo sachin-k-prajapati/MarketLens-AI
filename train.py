@@ -10,7 +10,7 @@ from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-from market import Demo, FEATURES, HORIZONS, START, STOCKS, TRAIN_END, WINDOW
+from market import FEATURES, HORIZONS, TRAIN_END, WINDOW
 from predictor import ARTIFACT, predict, split
 
 VALIDATION_END = "2026-06-30"
@@ -106,8 +106,9 @@ def train(data, horizon):
 
 
 def main():
-    provider = Demo()
-    data = {symbol: provider.fetch(symbol, START, TRAIN_END) for symbol in STOCKS}
+    from archive import histories
+
+    data = {k: bars.loc[: str(TRAIN_END)] for k, bars in histories().items()}
     results = {h: train(data, h) for h in HORIZONS}
     ARTIFACT.parent.mkdir(exist_ok=True)
     tmp = ARTIFACT.with_suffix(".tmp")

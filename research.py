@@ -22,10 +22,10 @@ def evidence(data):
     best = min(data["models"], key=lambda item: item["metrics"]["mae"])
     indicators = stock["latest"]
     return {
-        "overview": f"{a} closed at ₹{f['origin']:,.2f} on {f['cutoff']}. The selected window returned {r['change']:+.2f}%.",
+        "overview": f"{a} closed at ₹{indicators['Close']:,.2f} on {indicators['session']}. The selected window returned {r['change']:+.2f}%.",
         "risk": f"Across {data['days']} sessions, annualized volatility was {r['volatility']:.2f}% for {a} and {s['volatility']:.2f}% for {b}. Maximum drawdowns were {r['drawdown']:.2f}% and {s['drawdown']:.2f}%, respectively.",
         "signals": f"{a} SMA (50) was ₹{indicators['SMA_50']:,.2f}. Bollinger bounds were ₹{indicators['BB_LOWER']:,.2f}–₹{indicators['BB_UPPER']:,.2f}. RSI (14) was {indicators['RSI']:.1f} on a 0–100 scale. MACD was {indicators['MACD']:.2f} against a signal of {indicators['MACD_SIGNAL']:.2f}. A positive difference indicates upward momentum relative to the signal.",
-        "forecast": f"{name} projects ₹{f['point']:,.2f} for {f['target']} ({data['horizon']} sessions). "
+        "forecast": f"Using data through {f['cutoff']}, {name} estimated ₹{f['point']:,.2f} for {f['target']}. The observed close was ₹{f['actual']:,.2f}. "
         + (
             f"Estimated range ₹{f['low']:,.2f}–₹{f['high']:,.2f}."
             if f["low"] is not None

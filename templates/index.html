@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon-32x32.png">
   <title>MarketLens AI · Forecast research</title>
-  <meta name="description" content="Compare forecasts, inspect model errors and track outcomes across 18 simulated NSE series.">
+  <meta name="description" content="Explore historical NSE prices and compare model predictions against actual closing prices across 18 stocks.">
   <link rel="stylesheet" href="/static/css/styles.css">
   <script src="/static/js/dashboard.js" defer></script>
 </head>
-<body data-mode="{{ 'personal' if private else 'demo' }}">
+<body data-mode="{{ 'personal' if private else 'archive' }}">
 <aside>
   <a class="brand" href="#overview"><i aria-hidden="true"></i>MarketLens<span>AI</span></a>
   <nav aria-label="Research views">
@@ -27,7 +27,7 @@
 </aside>
 <main>
   <header>
-    <div class="feed"><span id="source">{{ 'Private NSE research' if private else 'Synthetic demo' }}</span><span id="fresh"></span></div>
+    <div class="feed"><span id="source">{{ 'Private NSE research' if private else 'NSE · Historical prices' }}</span><span id="fresh"></span></div>
     <label class="search"><span aria-hidden="true">⚲</span>
       <input type="search" id="search" placeholder="Search stocks" aria-label="Search supported stocks" autocomplete="off">
     </label>

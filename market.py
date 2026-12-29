@@ -52,7 +52,6 @@ FEATURES = [
     "Price_Change_Direction",
 ]
 WINDOW = 60
-START = date(2021, 1, 4)
 TRAIN_END = date(2025, 12, 31)
 HORIZONS = (1, 5)
 
@@ -80,33 +79,6 @@ def validate(frame, sessions):
     ):
         raise ValueError("Inconsistent OHLCV values")
     return bars.round(2)
-
-
-class Demo:
-    name = "Synthetic · weekday sessions"
-    basis = "Simulated INR · no corporate actions"
-
-    def sessions(self, start, end):
-        return pd.bdate_range(start, end)
-
-    def fetch(self, symbol, start, end):
-        # Independent streams keep the historical prefix stable when the range grows.
-        dates = self.sessions(START, end)
-        seed = list(STOCKS).index(symbol) + 101
-        random = np.random.default_rng(seed)
-        noise = random.standard_normal((len(dates), 5))
-        trend = 0.00015 + 0.001 * np.sin(np.arange(len(dates)) / 32 + seed)
-        close = (400 + 95 * (seed - 100)) * np.exp(
-            np.cumsum(trend + 0.013 * noise[:, 0])
-        )
-        opening = np.r_[close[0], close[:-1]] * np.exp(0.004 * noise[:, 1])
-        high = np.maximum(close, opening) * np.exp(0.006 * abs(noise[:, 2]))
-        low = np.minimum(close, opening) * np.exp(-0.006 * abs(noise[:, 3]))
-        volume = np.rint(2e6 * np.exp(0.5 * noise[:, 4]))
-        bars = pd.DataFrame(
-            dict(zip(COLUMNS, (opening, high, low, close, volume))), index=dates
-        )
-        return validate(bars.loc[str(start) :], self.sessions(start, end))
 
 
 # NSE capital-market circulars CMTR/71775, 72260, 76941 and 78111.

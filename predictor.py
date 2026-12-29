@@ -9,7 +9,7 @@ import pandas as pd
 from market import FEATURES, WINDOW, ROOT, indicators
 
 MODELS = ("Persistence", "Ridge", "Boosted trees", "Bi-LSTM")
-ARTIFACT = ROOT / "artifacts" / "demo.json"
+ARTIFACT = ROOT / "artifacts" / "nse.json"
 PRICE_COLUMNS = [
     "Close",
     "SMA_50",
@@ -134,7 +134,7 @@ def metrics(rows):
     )
 
 
-def evaluate(bars, artifact, horizon, future_session):
+def evaluate(bars, artifact, horizon):
     dates, windows = inputs(bars)
     cutoff = pd.Timestamp(artifact["cutoff"])
     validation_end = pd.Timestamp(artifact["validation_end"])
@@ -175,15 +175,16 @@ def evaluate(bars, artifact, horizon, future_session):
             record(i, dates[i + horizon].date().isoformat(), close[i + horizon])
             for i in np.flatnonzero(held_out)
         ]
-        forecast = record(-1, future_session.isoformat())
+        # Last scored target, with inputs ending h observations earlier.
+        forecast = history[-1]
         explanation = []
         if contributions is not None:
             explanation = sorted(
                 [
                     dict(
                         name=name,
-                        value=windows[-1, -1, j],
-                        impact=100 * contributions[-1, j],
+                        value=windows[-1 - horizon, -1, j],
+                        impact=100 * contributions[-1 - horizon, j],
                     )
                     for j, name in enumerate(FEATURES)
                 ],

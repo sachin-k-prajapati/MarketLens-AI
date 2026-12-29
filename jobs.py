@@ -1,21 +1,17 @@
 """CLI only. Each stock is updated atomically, with a database lock across writers."""
 
 import argparse
-from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 import json
 import os
 import sqlite3
 from contextlib import closing
-from zoneinfo import ZoneInfo
+from archive import histories, SOURCE
 
 import pandas as pd
 
-from market import Demo, PersonalYahoo, STOCKS, START, COLUMNS, HORIZONS
+from market import PersonalYahoo, STOCKS, COLUMNS, HORIZONS
 from predictor import evaluate, load_artifacts, ARTIFACT
 from store import transaction, sql, migrate, now, personal
-
-IST = ZoneInfo("Asia/Kolkata")
 
 
 def read_bars(db, symbol):
@@ -65,88 +61,10 @@ def save_bars(db, symbol, bars, stamp):
     )
 
 
-def resolve(db, symbol, stamp):
-    pending = sql(
-        db,
-        """SELECT f.id,f.origin,f.point,f.low,f.high,b.close
-        FROM forecasts f JOIN bars b ON f.symbol=b.symbol AND b.session=f.target
-        WHERE f.symbol=? AND f.resolved IS NULL""",
-        symbol,
-    ).fetchall()
-    for row in pending:
-        actual, point, origin = (
-            Decimal(str(row[k])) for k in ("close", "point", "origin")
-        )
-        correct = (actual > origin) - (actual < origin) == (point > origin) - (
-            point < origin
-        )
-        covered = (
-            None if row["low"] is None else row["low"] <= row["close"] <= row["high"]
-        )
-        sql(
-            db,
-            """UPDATE forecasts SET actual=?,resolved=?,error=?,correct=?,covered=?
-            WHERE id=? AND resolved IS NULL""",
-            float(actual),
-            stamp.isoformat(),
-            float(abs(point - actual)),
-            correct,
-            covered,
-            row["id"],
-        )
-    return len(pending)
-
-
-def publish(db, symbol, bars, provider, artifacts):
-    cutoff = bars.index[-1].date()
-    future = provider.sessions(cutoff + timedelta(days=1), cutoff + timedelta(days=21))
-    if len(future) < max(HORIZONS):
-        raise ValueError("Insufficient future calendar")
-    for h in HORIZONS:
-        artifact = artifacts[str(h)]
-        version = artifact["version"]
-        existing = sql(
-            db,
-            "SELECT results FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
-            symbol,
-            version,
-            str(cutoff),
-        ).fetchone()
-        target = future[h - 1].date()
-        if existing:
-            results = json.loads(existing["results"])
-        else:
-            results = create_run(db, symbol, bars, artifact, h, target)
-        timestamp = now()
-        if timestamp >= datetime.combine(future[0].date(), time(9, 15), IST):
-            continue
-        for model, result in results.items():
-            f = result["forecast"]
-            parts = (symbol, model, str(h), str(target))
-            sql(
-                db,
-                """INSERT INTO forecasts (id,symbol,model,version,cutoff,generated,
-                target,horizon,origin,point,low,high) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(symbol,model,horizon,target) DO NOTHING""",
-                "/".join(parts),
-                symbol,
-                model,
-                version,
-                str(cutoff),
-                timestamp.isoformat(),
-                str(target),
-                h,
-                float(f["origin"]),
-                f["point"],
-                f["low"],
-                f["high"],
-            )
-
-
-def create_run(db, symbol, bars, artifact, h, target):
+def create_run(db, symbol, bars, artifact, h):
     version = artifact["version"]
     cutoff = bars.index[-1].date()
-    results = evaluate(bars, artifact, h, target)
+    results = evaluate(bars, artifact, h)
     timestamp = now()
     metadata = {
         k: artifact[k]
@@ -180,39 +98,42 @@ def create_run(db, symbol, bars, artifact, h, target):
     return results
 
 
-def update(symbol, provider, artifacts, command="run"):
-    stamp = now()
-    local = stamp.astimezone(IST)
-    end = local.date() - timedelta(days=local.hour < 17)
+def update(symbol, artifacts):
+    bars = histories()[symbol]
+    cutoff = str(bars.index[-1].date())
     with transaction(write=True) as db:
         sql(
             db,
             "INSERT INTO stocks VALUES (?,?,?) ON CONFLICT DO NOTHING",
             symbol,
             STOCKS[symbol],
-            provider.name,
+            SOURCE,
         )
         if (
             sql(db, "SELECT source FROM stocks WHERE symbol=?", symbol).fetchone()[
                 "source"
             ]
-            != provider.name
+            != SOURCE
         ):
-            raise ValueError("Use separate databases for each source")
-        if command in ("run", "refresh"):
-            last = sql(
-                db, "SELECT MAX(session) AS last FROM bars WHERE symbol=?", symbol
-            ).fetchone()["last"]
-            start = date.fromisoformat(str(last)) if last else START
-            if isinstance(provider, PersonalYahoo) and last:
-                start = max(START, start - timedelta(days=10))
-            if start <= end:
-                bars = provider.fetch(symbol, start, end)
-                save_bars(db, symbol, bars, stamp)
-        resolved = resolve(db, symbol, stamp) if command in ("run", "resolve") else 0
-        if command in ("run", "forecast"):
-            publish(db, symbol, read_bars(db, symbol), provider, artifacts)
-        print(symbol, command, "resolved", resolved, flush=True)
+            raise ValueError("Refusing to mix sources")
+        existing = read_bars(db, symbol)
+        if existing.empty:
+            save_bars(db, symbol, bars, now())
+        elif not existing.equals(bars.astype(float)):
+            raise ValueError("History does not match the pinned research sample")
+        for h in HORIZONS:
+            artifact = artifacts[str(h)]
+            if artifact["horizon"] != h:
+                raise ValueError("Model horizon mismatch")
+            if not sql(
+                db,
+                "SELECT 1 FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
+                symbol,
+                artifact["version"],
+                cutoff,
+            ).fetchone():
+                create_run(db, symbol, bars, artifact, h)
+    print(symbol, "verified", cutoff, flush=True)
 
 
 def refresh_personal(symbol, provider):
@@ -257,18 +178,14 @@ def refresh_personal(symbol, provider):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "command", choices=["migrate", "run", "refresh", "resolve", "forecast"]
-    )
+    parser.add_argument("command", choices=["migrate", "run", "refresh"])
     parser.add_argument("--symbol", choices=STOCKS)
     args = parser.parse_args()
     migrate()
     if args.command == "migrate":
         return
     private = personal()
-    if private and args.command not in ("run", "refresh"):
-        parser.error("Use run or refresh for the private historical feed")
-    provider = PersonalYahoo(os.getenv("NSE_CALENDAR")) if private else Demo()
+    provider = PersonalYahoo(os.getenv("NSE_CALENDAR")) if private else None
     artifacts = None if private else load_artifacts(ARTIFACT)
     failed = []
     for symbol in [args.symbol] if args.symbol else STOCKS:
@@ -276,7 +193,7 @@ def main():
             if private:
                 refresh_personal(symbol, provider)
             else:
-                update(symbol, provider, artifacts, args.command)
+                update(symbol, artifacts)
         except Exception as exc:
             print(symbol, "failed", type(exc).__name__, flush=True)
             failed.append(symbol)

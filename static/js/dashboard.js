@@ -125,27 +125,27 @@ function forecast(){
   const interval=f.low==null?"Insufficient calibration data":`<small>Estimated 90% interval</small>
     <div class="track"><i></i></div>
     <div class="spread value"><span>${money(f.low)}</span><span>${money(f.high)}</span></div>`;
-  return panel("Price forecast",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
-    <div class="big">${money(f.point)}</div><span class="${tone(estimated)} value">${signed(estimated)}</span> <small>vs. last close</small>
+  return panel("Historical prediction",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
+    <div class="big">${money(f.point)}</div><span class="${tone(estimated)} value">${signed(estimated)}</span> <small>vs. ${date(f.cutoff)} close</small>
     <div class="range">${interval}</div>
-    <div class="spread"><span class="muted">Target session</span><b>${date(f.target)}</b></div>
+    <div class="spread"><span class="muted">Actual · ${date(f.target)}</span><b>${money(f.actual)}</b></div>
+    <div class="line spread"><span class="muted">Absolute error</span><b>${money(Math.abs(f.actual-f.point))}</b></div>
     <div class="line spread"><span class="muted">Test MAE</span><b>${money(m.metrics.mae)}</b></div>
     <div class="line spread"><span class="muted">Interval coverage</span><b>${percent(m.metrics.coverage)}</b></div>
-    ${view==="overview"?'<a href="#forecast" class="action">Explore forecast →</a>':
+    ${view==="overview"?'<a href="#forecast" class="action">Inspect prediction →</a>':
       `<p class="line muted">Cutoff ${f.cutoff} · Version ${m.version}<br>Generated ${utc(m.generated)}<br>${m.calibration} calibration observations</p>`}`);
 }
 
-function comparison(issued=false){
+function comparison(){
   const rows=data.models.map(m=>{
-    const v=issued?m.issued:m.metrics;
+    const v=m.metrics;
     return row([`<button data-model="${m.name}">${m.name}</button>`,v?.n??0,money(v?.mae),money(v?.rmse),percent(v?.mape),
-      percent(v?.direction),percent(v?.coverage),v?.skill==null?"—":`<span class="${tone(v.skill)}">${signed(v.skill)}</span>`,
-      ...(issued?[m.pending]:[])],m.name===data.model.name);
+      percent(v?.direction),percent(v?.coverage),v?.skill==null?"—":`<span class="${tone(v.skill)}">${signed(v.skill)}</span>`],m.name===data.model.name);
   });
   const m=data.model.metrics;
-  return panel(issued?"Issued forecasts":"Model comparison",table(["Model","Samples","MAE","RMSE","MAPE","Direction","Coverage","MAE improvement",...(issued?["Pending"]:[])],rows)
-    +`<p class="muted line">${issued?"Current versions · Resolved forecasts only. Pending forecasts have no observed outcome.":date(m.start)+" – "+date(m.end)+" · Held-out backtest. Improvement measures MAE reduction against persistence."}</p>`,
-    issued || view==="performance"?"":'<a href="#performance">View performance →</a>');
+  return panel("Model comparison",table(["Model","Samples","MAE","RMSE","MAPE","Direction","Coverage","MAE improvement"],rows)
+    +`<p class="muted line">${date(m.start)+" – "+date(m.end)+" · Held-out backtest. Improvement measures MAE reduction against persistence."}</p>`,
+    view==="performance"?"":'<a href="#performance">View performance →</a>');
 }
 
 function analytics(){
@@ -163,13 +163,12 @@ function explanation(){
     table(["Input","Value","Contribution (pp)"],m.explanation.map(e=>row([e.name,num(e.value,4),`<span class="${tone(e.impact)}">${e.impact>0?"+":""}${num(e.impact,4)}</span>`]))));
 }
 
-function ledger(){
-  const records=data.ledger;
-  const body=records.length?table(["Target","Model","Version","Issued (UTC)","Estimate","Actual","Error","Direction","Covered","Status"],
-    records.map(r=>row([r.target,r.model,r.version,utc(r.generated).slice(0,-4),money(r.point),money(r.actual),money(r.error),
-      r.correct==null?"—":r.correct?"Yes":"No",r.covered==null?"—":r.covered?"Yes":"No",r.resolved?"Resolved":"Pending"]))):
-    "<p>No forecasts were issued before a target session for this selection.</p>";
-  return panel("Forecast ledger",body,'<small>Latest 100 records</small>');
+function outcomes(){
+  const m=data.model;
+  const rows=m.history.slice().reverse().map(r=>row([date(r.cutoff),date(r.target),money(r.origin),money(r.point),money(r.actual),money(Math.abs(r.actual-r.point)),
+    r.low==null?"—":r.actual>=r.low && r.actual<=r.high?"Inside":"Outside"]));
+  return panel("Prediction history",table(["Data through","Target","Prior close","Prediction","Actual close","Absolute error","90% interval"],rows),
+    '<small>'+m.name+' · '+rows.length+' observations</small>');
 }
 
 function peerView(){
@@ -208,11 +207,12 @@ async function ask(event){
 function methodology(){
   const m=data.model;
   return panel("Data and limitations",`<div class="prose">
-    <p>${escape(data.stock.source)} · ${escape(data.stock.basis)}. Demo weekdays ignore NSE holidays. Simulations cannot establish real-world performance. Prices are end-of-session values.</p>
+    <p>${escape(data.stock.source)} · ${escape(data.stock.basis)}. <a href="https://www.kaggle.com/datasets/dilipreddy12/stockiq-ohlc-daily/versions/3" target="_blank" rel="noopener">Source archive ↗</a></p>
+    <p>These are historical closing prices through 27 November 2026. The archive omits the special session on 8 November. We exclude dates with zero volume in any stock. Horizons count recorded sessions. Corporate action adjustments may differ across providers.</p>
     <h2>Forecasting</h2><p>Persistence repeats the last close. Ridge and boosted trees use the latest 15 transformed features. The Bi-LSTM reads a 60-session window in both directions. Each horizon predicts a direct return from the last observed close. Training ended ${m.metadata.cutoff}.</p>
     <h2>Evaluation</h2><p>Residuals through ${m.metadata.validation_end} set the 5th and 95th percentile bounds. The later holdout uses rolling origins with frozen weights. Coverage measures the fraction of outcomes inside the bounds. Changing market conditions can reduce coverage.</p>
     <p>MAE averages absolute errors. RMSE emphasizes larger errors. MAPE averages absolute percentage errors. Direction compares the signs of predicted and actual changes, including ties. Positive improvement indicates lower MAE than persistence.</p>
-    <h2>Accountability</h2><p>Only forecasts recorded before the next session enter the ledger. The scheduled job resolves them when the target observation becomes available. Backtests are retrospective.</p>
+    <h2>Accountability</h2><p>Each prediction uses inputs ending before its target date. The performance table compares these retrospective estimates with observed closes. No live trading calls are issued.</p>
     <h2>Research copilot</h2><p>With a configured provider the model selects evidence. The application computes and renders all figures. The local model ranks reference questions by TF-IDF cosine similarity and selects matching evidence.</p></div>`);
 }
 
@@ -360,12 +360,12 @@ function render(){
   });
   const s=data.stock;
   if(personal && !["overview","analytics","forecast","methodology"].includes(view)) view="overview";
-  $("source").textContent=personal?s.source:"Synthetic demo · weekday sessions";
-  $("fresh").textContent=(s.stale?"Stale · ":"")+"Refreshed "+utc(s.refresh);
+  $("source").textContent=personal?s.source:"NSE · Historical prices";
+  $("fresh").textContent=personal?(s.stale?"Stale · ":"")+"Refreshed "+utc(s.refresh):"Data through "+date(s.latest.session);
   $("fresh").classList.toggle("stale",s.stale);
   $("section").textContent=titles[view];
   $("title").textContent=s.name;
-  $("caption").textContent=s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST) · "+s.basis:" · Simulated prices in INR");
+  $("caption").textContent=s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST) · "+s.basis:" · Daily close in INR");
   if(personal){
     const warning=s.missing.length?`<p class="notice">Missing NSE sessions · ${s.missing.join(", ")}. Only completed daily bars are shown.</p>`:"";
     const prices=chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"));
@@ -386,7 +386,7 @@ function render(){
   const pages={
     overview:()=>summary(s)+`<div class="grid">${chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"))}${forecast()}</div>`+comparison(),
     analytics, forecast:()=>`<div class="grid">${chart("Actual vs. predicted · backtest")}${forecast()}</div>`+explanation(),
-    performance:()=>comparison()+comparison(true)+ledger(), compare:peerView, research, methodology
+    performance:()=>comparison()+outcomes(), compare:peerView, research, methodology
   };
   $("content").innerHTML=pages[view]();
   const marker=document.querySelector(".track i");

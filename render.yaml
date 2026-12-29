@@ -12,7 +12,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.10
       - key: DATA_MODE
-        value: demo
+        value: archive
       - key: PRODUCTION
         value: "1"
       - key: OPENBLAS_NUM_THREADS

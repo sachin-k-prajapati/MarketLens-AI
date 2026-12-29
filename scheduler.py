@@ -1,4 +1,4 @@
-"""Only the signed main-branch workflow may invoke the fixed demo job."""
+"""Only the signed main-branch workflow may invoke the archive verification job."""
 
 import os
 from functools import lru_cache
@@ -8,7 +8,7 @@ import jwt
 from flask import Blueprint, request
 
 from jobs import update
-from market import Demo, STOCKS
+from market import STOCKS
 from predictor import load_artifacts
 from store import quota
 
@@ -52,7 +52,7 @@ def verify(token):
 
 @scheduler.post("/internal/refresh/<symbol>")
 def refresh(symbol):
-    if os.getenv("PRODUCTION") != "1" or os.getenv("DATA_MODE", "demo") != "demo":
+    if os.getenv("PRODUCTION") != "1" or os.getenv("DATA_MODE", "archive") == "personal":
         return {"error": "Unavailable"}, 404
     token = request.headers.get("Authorization", "").removeprefix("Bearer ")
     if not verify(token):
@@ -62,5 +62,5 @@ def refresh(symbol):
     digest = hashlib.sha256(token.encode()).hexdigest()
     if not quota("refresh:" + digest + ":" + symbol, 3600, 1):
         return {"error": "Already submitted"}, 429
-    update(symbol, Demo(), artifacts())
-    return {"symbol": symbol, "updated": True}
+    update(symbol, artifacts())
+    return {"symbol": symbol, "verified": True}

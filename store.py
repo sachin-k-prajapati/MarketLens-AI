@@ -17,9 +17,12 @@ def now():
 
 def personal():
     mode = os.getenv(
-        "DATA_MODE", "demo" if os.getenv("PRODUCTION") == "1" else "personal"
+        "DATA_MODE", "archive" if os.getenv("PRODUCTION") == "1" else "personal"
     )
-    if mode not in {"personal", "demo"}:
+    # Older Render configurations used this name. Both serve the same archive.
+    if mode == "demo" and os.getenv("PRODUCTION") == "1":
+        mode = "archive"
+    if mode not in {"personal", "archive"}:
         raise ValueError("Unknown data mode")
     if mode == "personal" and os.getenv("PRODUCTION") == "1":
         raise RuntimeError("Personal data is local only")
@@ -48,7 +51,7 @@ def connection():
         )
     if os.getenv("PRODUCTION") == "1":
         raise RuntimeError("Production requires DATABASE_URL")
-    db = sqlite3.connect(os.getenv("LOCAL_DB", ROOT / "marketlens.db"), timeout=10)
+    db = sqlite3.connect(os.getenv("LOCAL_DB", ROOT / "archive.db"), timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db
@@ -66,6 +69,7 @@ def transaction(write=False):
     try:
         with db:
             if not isinstance(db, sqlite3.Connection):
+                db.execute("SET LOCAL search_path TO marketlens_nse")
                 db.execute("SET LOCAL statement_timeout = 30000")
                 db.execute("SET LOCAL TIME ZONE 'UTC'")
             if write:
@@ -82,6 +86,8 @@ def transaction(write=False):
 
 def migrate():
     with transaction(write=True) as db:
+        if not isinstance(db, sqlite3.Connection):
+            db.execute("CREATE SCHEMA IF NOT EXISTS marketlens_nse")
         for path in sorted((ROOT / "migrations").glob("*.sql")):
             for statement in path.read_text().split(";"):
                 if statement.strip():

@@ -1,63 +1,57 @@
 # MarketLens AI
 
-[Open the dashboard](https://marketlens-ai-sachin.onrender.com) · [Evaluation results](docs/ML_METHODOLOGY.md) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md)
+[Open the dashboard](https://marketlens-ai-sachin.onrender.com) · [Model evaluation](docs/ML_METHODOLOGY.md) · [Historical data](https://www.kaggle.com/datasets/dilipreddy12/stockiq-ohlc-daily/versions/3) · [CI](https://github.com/sachin-k-prajapati/MarketLens-AI/actions/workflows/ci.yml)
 
-**Can a forecasting model beat yesterday’s close?** MarketLens compares Ridge regression, gradient-boosted trees and a bidirectional LSTM with a persistence baseline. It records forecasts before their target sessions and scores them when observations arrive.
+MarketLens compares model estimates with the actual closing prices of **18 NSE stocks**. Pick a stock, choose a one- or five-session horizon, and inspect what the model could have predicted from earlier observations.
 
-The public workspace uses **synthetic daily prices** for 18 NSE symbols. Private research uses adjusted Yahoo Finance history in a separate local database.
+![Reliance Industries price history and Ridge prediction compared with the actual close](docs/overview.png)
 
-![MarketLens dashboard with a candlestick chart, forecast interval and model comparison](docs/overview.png)
+## Results
 
-## What the experiment found
+The public study covers **29 November 2021 through 27 November 2026**. The table reports mean absolute error in rupees, averaged equally across stocks on held-out targets. Persistence carries the previous observed close forward.
 
-Across 18 simulated series through 28 December 2026, persistence had the lowest mean absolute error at both horizons. Each series contributed 129 one-session and 125 five-session predictions. The estimates below average the per-series errors in simulated INR.
-
-| Model | Next session | Five sessions |
+| Model | One session | Five sessions |
 | --- | ---: | ---: |
-| Persistence | **15.15** | **35.48** |
-| Ridge | 15.16 | 35.66 |
-| Gradient boosting | 15.16 | 35.63 |
-| Bi-LSTM | 15.18 | 35.60 |
+| Persistence | 28.209 | 65.539 |
+| Ridge regression | **28.204** | 66.079 |
+| Gradient-boosted trees | 28.415 | 67.039 |
+| Bidirectional LSTM | 28.464 | **64.580** |
 
-The estimated 90% ranges covered 87.2–88.9% of held-out observations. The [methodology](docs/ML_METHODOLOGY.md) explains the time split, residual calibration and attribution. These figures describe a simulation.
+The one-session difference is less than one paisa on average. Results vary by stock and period. These are retrospective predictions on a fixed historical sample. The dashboard does not supply current quotes or investment recommendations.
 
-## Explore the dashboard
+## Explore
 
-- **Analytics** — inspect daily candles, volume, moving averages, Bollinger bands, RSI and MACD. Compare two stocks from a common starting value.
-- **Forecast explorer** — change the model or horizon. Inspect historical estimates, uncertainty and signed contributions for Ridge and boosted trees.
-- **Performance** — review the held-out backtest and the separate ledger of timestamped forecasts. Pending records stay out of outcome metrics.
-- **Research copilot** — ask “Which model had the lowest error?” or “Compare volatility.” A local TF-IDF nearest-neighbour classifier selects evidence from the current dashboard. An optional OpenAI integration can select the same evidence. Flask supplies every figure.
+- **Stock analytics** shows candles, volume, moving averages, RSI, MACD, volatility and drawdowns.
+- **Forecast explorer** shows the input cutoff, prediction, observed close, error and estimated interval. Ridge and boosted trees include feature contributions.
+- **Performance** lists every held-out prediction. **Compare** aligns two stocks on the same observations.
+- **Research copilot** uses a local TF-IDF classifier to select evidence. Flask calculates the figures. No API key is required.
 
 ## Run locally
 
-Use Python 3.12 in an activated virtual environment. The demo includes numeric weights and preprocessing parameters.
+Use Python 3.12 in a virtual environment. Set `DATA_MODE=archive` in a local `.env` file and leave `DATABASE_URL` unset for SQLite.
 
 ```sh
 python -m pip install -r requirements.txt
-```
-
-Set `DATA_MODE=demo` in a local `.env` file. Leave `DATABASE_URL` unset for SQLite.
-
-```sh
 python jobs.py run
 python app.py
 ```
 
-Open [localhost:5000](http://127.0.0.1:5000). To use the private NSE workflow, install `requirements-private.txt` and set `DATA_MODE=personal`. Run the same commands. Private mode uses the original per-symbol models, reports incomplete sessions and withholds stale forecasts. See [data verification](docs/RECOVERY.md) and the [provider’s terms](https://github.com/ranaroussi/yfinance).
+Open [localhost:5000](http://127.0.0.1:5000). To retrain the public models, install `requirements-train.txt`, run `python train.py` and repeat the import. Restart the server after replacing weights.
 
-## Engineering
+Private research uses `DATA_MODE=personal`, `requirements-private.txt`, a separate local database and the original per-stock models. Run the same import and server commands. Production rejects that mode.
 
-Flask serves cached evaluations from PostgreSQL. The weekday GitHub Actions job authenticates to Render with short-lived OIDC tokens. Each symbol refresh runs in a transaction. The database enforces unique forecast issues. TensorFlow and scikit-learn run offline for demo training.
+## Verification
+
+Install `requirements-dev.txt` and run the checks below. The suite reproduces each final prediction after removing the target observations.
 
 ```sh
-python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ruff check .
 node --check static/js/dashboard.js
 ```
 
-For offline demo training, run `python train.py` and then `python jobs.py run` in demo mode. The exporter checks Keras and scikit-learn predictions against the numeric inference code before replacing the artifact.
+Render runs Flask and Gunicorn with Neon PostgreSQL. The signed weekday workflow checks the pinned data and evaluation versions. New dates require a reviewed archive release.
 
-[Deployment and recovery](docs/OPERATIONS.md) · [Contributing](.github/CONTRIBUTING.md) · [License](LICENSE)
+[Contributing](.github/CONTRIBUTING.md) · [Code license](LICENSE) · [Data provenance](docs/ML_METHODOLOGY.md)
 
-Built by Sachin Prajapati for educational research.
+Sachin Prajapati

@@ -1,6 +1,6 @@
 """Public read-only MarketLens interface."""
 
-from datetime import timedelta
+from archive import SOURCE, END
 from functools import lru_cache
 import json
 import logging
@@ -11,9 +11,9 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from jobs import IST, read_bars
+from jobs import read_bars
 from market import STOCKS, indicators, risk, HORIZONS, PersonalYahoo
-from predictor import MODELS, metrics
+from predictor import MODELS, load_artifacts
 from research import answer
 from store import now, sql, transaction, quota, personal
 
@@ -94,6 +94,11 @@ def stocks():
     }
 
 
+@lru_cache(maxsize=1)
+def versions():
+    return tuple(artifact["version"] for artifact in load_artifacts().values())
+
+
 @lru_cache(maxsize=24)
 def snapshot(symbol, minute):
     with transaction() as db:
@@ -107,48 +112,35 @@ def snapshot(symbol, minute):
         runs = sql(
             db,
             """SELECT e.version,e.cutoff,e.generated,e.results,m.horizon,m.metadata
-            FROM evaluations e JOIN model_versions m ON m.version=e.version WHERE e.symbol=?
-            ORDER BY e.generated DESC LIMIT 2""",
+            FROM evaluations e JOIN model_versions m ON m.version=e.version WHERE e.symbol=? AND e.version IN (?,?) AND e.cutoff=?""",
             symbol,
+            *versions(),
+            END,
         ).fetchall()
-        log = [
-            dict(r)
-            for r in sql(
-                db,
-                """SELECT * FROM forecasts WHERE symbol=?
-            ORDER BY target DESC, model LIMIT 2000""",
-                symbol,
-            )
-        ]
     if (
         not refresh
         or len(runs) != 2
         or len(bars) < 252
         or {r["horizon"] for r in runs} != set(HORIZONS)
         or any(str(r["cutoff"]) != str(bars.index[-1].date()) for r in runs)
-        or not refresh["source"].startswith("Synthetic")
+        or refresh["source"] != SOURCE
+        or str(bars.index[-1].date()) != END
     ):
         raise RuntimeError("Data not ready")
     frame = indicators(bars)
     rows = frame.tail(max(RANGES)).round(4).reset_index(names="session")
     rows["session"] = rows.session.dt.strftime("%Y-%m-%d")
     rows = rows.to_dict("records")
-    local = now().astimezone(IST)
-    expected = local.date() - timedelta(days=local.hour < 17)
-    while expected.weekday() >= 5:
-        expected -= timedelta(days=1)
     latest = rows[-1]
     source = refresh["source"]
     info = dict(
         symbol=symbol,
         name=STOCKS[symbol],
         source=source,
-        basis="Synthetic INR"
-        if source.startswith("Synthetic")
-        else "Adjusted OHLC · reported volume",
+        basis="Historical daily OHLC · INR",
         refresh=str(refresh["refreshed"]),
         latest=latest,
-        stale=latest["session"] < str(expected),
+        stale=False,
     )
     models = {}
     for run in runs:
@@ -162,14 +154,7 @@ def snapshot(symbol, minute):
             )
             for name, value in json.loads(run["results"]).items()
         ]
-    for row in log:
-        for key in ("generated", "resolved", "cutoff", "target"):
-            if row[key] is not None:
-                row[key] = str(row[key])
-        for key in ("point", "origin", "low", "high", "actual", "error"):
-            if row[key] is not None:
-                row[key] = float(row[key])
-    return info, rows, frame.Close, models, log
+    return info, rows, frame.Close, models
 
 
 def parameters(args):
@@ -278,8 +263,8 @@ def dashboard(args):
         return private_dashboard(args)
     symbol, other, model, days, horizon = parameters(args)
     minute = int(time.time() // 60)
-    stock, rows, close, by_horizon, log = snapshot(symbol, minute)
-    peer, peer_rows, peer_close, _, _ = snapshot(other, minute)
+    stock, rows, close, by_horizon = snapshot(symbol, minute)
+    peer, peer_rows, peer_close, _ = snapshot(other, minute)
     common = close.index.intersection(peer_close.index)[-days:]
     if len(common) < 2:
         raise RuntimeError("Insufficient common sessions")
@@ -287,19 +272,8 @@ def dashboard(args):
     if not close.index[-days:].equals(peer_close.index[-days:]):
         raise RuntimeError("Comparison sessions differ")
     peer = dict(peer, risk=risk(peer_close.loc[common]), rows=peer_rows[-days:])
-    ledger = [r for r in log if r["horizon"] == horizon]
     models = [dict(item) for item in by_horizon[horizon]]
     selected = next(item for item in models if item["name"] == model)
-    for item in models:
-        group = [
-            r
-            for r in ledger
-            if r["model"] == item["name"] and r["version"] == item["version"]
-        ]
-        item["issued"] = metrics(
-            [r for r in reversed(group) if r["actual"] is not None]
-        )
-        item["pending"] = sum(r["actual"] is None for r in group)
     return dict(
         stock=stock,
         other=peer,
@@ -307,7 +281,7 @@ def dashboard(args):
         model=selected,
         days=days,
         horizon=horizon,
-        ledger=ledger[:100],
+        historical=True,
     )
 
 
