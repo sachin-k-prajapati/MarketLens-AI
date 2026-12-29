@@ -9,7 +9,7 @@ import pytest
 import app
 import jobs
 import store
-from legacy import feature_frame, load_model, replay
+from legacy import infer, feature_frame, load_model, replay
 from market import PersonalYahoo
 
 STAMP = datetime(2026, 12, 28, 18, tzinfo=timezone.utc)
@@ -100,9 +100,7 @@ def test_original_model_and_dates(feed):
     assert inputs.shape == (67, 15)
     prefix = feature_frame(bars.iloc[:-1])
     np.testing.assert_allclose(prefix.tail(60), inputs.iloc[-61:-1])
-    prediction = model(
-        features.transform(prefix.tail(60).to_numpy())[None, :, :], training=False
-    ).numpy()
+    prediction = infer(model, features.transform(prefix.tail(60).to_numpy())[None, :, :])
     original = target.inverse_transform(prediction).item()
     result = replay("TCS", bars, PersonalYahoo(), STAMP, False)
     assert result["forecast"]["target"] == "2026-12-29"

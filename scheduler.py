@@ -8,6 +8,8 @@ import jwt
 from flask import Blueprint, request
 
 from jobs import update
+from providers import DelayedNSE, eligible
+from store import now
 from market import STOCKS
 from predictor import load_artifacts
 from store import quota
@@ -52,7 +54,10 @@ def verify(token):
 
 @scheduler.post("/internal/refresh/<symbol>")
 def refresh(symbol):
-    if os.getenv("PRODUCTION") != "1" or os.getenv("DATA_MODE", "archive") == "personal":
+    if (
+        os.getenv("PRODUCTION") != "1"
+        or os.getenv("DATA_MODE", "archive") == "personal"
+    ):
         return {"error": "Unavailable"}, 404
     token = request.headers.get("Authorization", "").removeprefix("Bearer ")
     if not verify(token):
@@ -62,5 +67,14 @@ def refresh(symbol):
     digest = hashlib.sha256(token.encode()).hexdigest()
     if not quota("refresh:" + digest + ":" + symbol, 3600, 1):
         return {"error": "Already submitted"}, 429
-    update(symbol, artifacts())
-    return {"symbol": symbol, "verified": True}
+    records = request.get_json() if request.is_json else []
+    try:
+        cutoff = update(symbol, artifacts(), DelayedNSE(records))
+    except (ValueError, TypeError, IndexError, KeyError):
+        return {"error": "Invalid delayed data"}, 400
+    return {
+        "symbol": symbol,
+        "verified": True,
+        "cutoff": cutoff,
+        "eligible": str(eligible(now())),
+    }

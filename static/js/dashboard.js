@@ -121,18 +121,20 @@ function originalForecast(){
     (view==="overview"?'<a class="action" href="#forecast">View historical estimates →</a>':""));
 }
 function forecast(){
-  const m=data.model, f=m.forecast, estimated=(f.point/f.origin-1)*100;
+  const m=data.model, f=m.projection;
+  if(!f || data.stock.stale) return panel("Delayed forecast","<p>The latest eligible session is unavailable. The previous estimates remain in Performance.</p>");
+  const estimated=(f.point/f.origin-1)*100;
   const interval=f.low==null?"Insufficient calibration data":`<small>Estimated 90% interval</small>
     <div class="track"><i></i></div>
     <div class="spread value"><span>${money(f.low)}</span><span>${money(f.high)}</span></div>`;
-  return panel("Historical prediction",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
+  return panel("Delayed forecast",`<small>${m.name} · ${data.horizon} session${data.horizon===1?"":"s"} ahead</small>
     <div class="big">${money(f.point)}</div><span class="${tone(estimated)} value">${signed(estimated)}</span> <small>vs. ${date(f.cutoff)} close</small>
     <div class="range">${interval}</div>
-    <div class="spread"><span class="muted">Actual · ${date(f.target)}</span><b>${money(f.actual)}</b></div>
-    <div class="line spread"><span class="muted">Absolute error</span><b>${money(Math.abs(f.actual-f.point))}</b></div>
+    <div class="spread"><span class="muted">Target session</span><b>${date(f.target)}</b></div>
+    <div class="line spread"><span class="muted">Input close</span><b>${money(f.origin)}</b></div>
     <div class="line spread"><span class="muted">Test MAE</span><b>${money(m.metrics.mae)}</b></div>
     <div class="line spread"><span class="muted">Interval coverage</span><b>${percent(m.metrics.coverage)}</b></div>
-    ${view==="overview"?'<a href="#forecast" class="action">Inspect prediction →</a>':
+    ${view==="overview"?'<a href="#forecast" class="action">Inspect forecast →</a>':
       `<p class="line muted">Cutoff ${f.cutoff} · Version ${m.version}<br>Generated ${utc(m.generated)}<br>${m.calibration} calibration observations</p>`}`);
 }
 
@@ -158,6 +160,7 @@ function analytics(){
 
 function explanation(){
   const m=data.model;
+  if(!m.projection) return panel("Model explanation","No current projection.");
   if(!m.explanation.length) return panel("Model explanation",m.name==="Persistence"?"The last observed close is carried forward.":"Feature attribution is unavailable for this neural network.");
   return panel("Feature contributions",`<p class="muted">Intercept ${signed(m.base)}. Contributions add to the predicted return in percentage points. Inputs use the transformed features before standardization. These values describe model behavior.</p>`+
     table(["Input","Value","Contribution (pp)"],m.explanation.map(e=>row([e.name,num(e.value,4),`<span class="${tone(e.impact)}">${e.impact>0?"+":""}${num(e.impact,4)}</span>`]))));
@@ -178,11 +181,11 @@ function peerView(){
   peer.querySelectorAll("option").forEach(o=>o.disabled=o.value===data.stock.symbol);
   const stocks=[data.stock,data.other];
   return chart("Price index · first close = 100",'<label>Compare with '+peer.outerHTML+'</label>')+
-    panel("Risk and return",table(["Stock","Close","Return","Volatility","Drawdown"],stocks.map(s=>row([
-      s.name,money(s.latest.Close),signed(s.risk.change),percent(s.risk.volatility),percent(s.risk.drawdown)]))));
+    panel("Shared dates · "+date(data.common[0])+" – "+date(data.common.at(-1)),table(["Stock","Close","Return","Volatility","Drawdown"],stocks.map(s=>row([
+      s.name,money(s.comparison.close),signed(s.comparison.change),percent(s.comparison.volatility),percent(s.comparison.drawdown)]))));
 }
 function research(){
-  return panel("Ask about "+data.stock.symbol,`<p class="muted">Answers use the selected series and saved model results. Compare with <select id="peer" aria-label="Comparison stock">${other.innerHTML}</select></p>
+  return panel("Ask about "+data.stock.symbol,`<p class="muted">Price estimates come from the selected model. Indicator commentary is labeled by source. Compare with <select id="peer" aria-label="Comparison stock">${other.innerHTML}</select></p>
     <form id="question"><textarea aria-label="Research question" required maxlength="400" placeholder="How reliable has this model been?"></textarea>
     <div class="tabs">${["Explain the forecast","Compare volatility","Which model performed better?","Explain RSI and MACD"].map(q=>`<button type="button" data-question="${q}">${q}</button>`).join("")}</div>
     <button class="primary action" type="submit">Ask copilot</button></form>
@@ -207,13 +210,13 @@ async function ask(event){
 function methodology(){
   const m=data.model;
   return panel("Data and limitations",`<div class="prose">
-    <p>${escape(data.stock.source)} · ${escape(data.stock.basis)}. <a href="https://www.kaggle.com/datasets/dilipreddy12/stockiq-ohlc-daily/versions/3" target="_blank" rel="noopener">Source archive ↗</a></p>
-    <p>These are historical closing prices through 27 November 2026. The archive omits the special session on 8 November. We exclude dates with zero volume in any stock. Horizons count recorded sessions. Corporate action adjustments may differ across providers.</p>
+    <p>${escape(data.stock.source)} · ${escape(data.stock.basis)}. <a href="https://www.kaggle.com/datasets/dilipreddy12/stockiq-ohlc-daily/versions/3" target="_blank" rel="noopener">Initial sample ↗</a> · <a href="https://www.kaggle.com/datasets/adityadeshmukh05/nifty500-daily-ohlcv" target="_blank" rel="noopener">Daily updates ↗</a></p>
+    <p>Public prices are delayed by at least 30 calendar days. The forecast starts at the last released close, so its target may already have passed in calendar time. Historical errors appear in Performance. The archive omits the special session on 8 November. Incomplete or missing sessions are skipped. Horizons count recorded sessions. Corporate action adjustments may differ across providers.</p>
     <h2>Forecasting</h2><p>Persistence repeats the last close. Ridge and boosted trees use the latest 15 transformed features. The Bi-LSTM reads a 60-session window in both directions. Each horizon predicts a direct return from the last observed close. Training ended ${m.metadata.cutoff}.</p>
     <h2>Evaluation</h2><p>Residuals through ${m.metadata.validation_end} set the 5th and 95th percentile bounds. The later holdout uses rolling origins with frozen weights. Coverage measures the fraction of outcomes inside the bounds. Changing market conditions can reduce coverage.</p>
     <p>MAE averages absolute errors. RMSE emphasizes larger errors. MAPE averages absolute percentage errors. Direction compares the signs of predicted and actual changes, including ties. Positive improvement indicates lower MAE than persistence.</p>
-    <h2>Accountability</h2><p>Each prediction uses inputs ending before its target date. The performance table compares these retrospective estimates with observed closes. No live trading calls are issued.</p>
-    <h2>Research copilot</h2><p>With a configured provider the model selects evidence. The application computes and renders all figures. The local model ranks reference questions by TF-IDF cosine similarity and selects matching evidence.</p></div>`);
+    <h2>Accountability</h2><p>Each prediction uses inputs ending before its target date. Horizons count available observations. The estimated target uses the exchange calendar and may shift if observations are missing. The performance table compares these retrospective estimates with observed closes. No live trading calls are issued.</p>
+    <h2>Research copilot</h2><p>An optional AI model interprets technical signals. The local alternative uses momentum and trend rules. Neither sets the numerical forecast. The application computes and renders all figures. The local model ranks reference questions by TF-IDF cosine similarity and selects matching evidence.</p></div>`);
 }
 
 function drawChart(){
@@ -221,7 +224,7 @@ function drawChart(){
   const ctx=canvas.getContext("2d");
   const prices=["overview","analytics"].includes(view);
   const candles=prices && chartMode==="Candles";
-  const history=prices?data.stock.rows:view==="compare"?data.stock.rows:data.model.history;
+  const history=prices?data.stock.rows:view==="compare"?data.common.map(session=>({session})):data.model.history;
   const dates=history.map(r=>r.session||r.target);
   const lines=[];
   const series=(name,values,color=colors[lines.length])=>lines.push({name,values,color});
@@ -360,12 +363,12 @@ function render(){
   });
   const s=data.stock;
   if(personal && !["overview","analytics","forecast","methodology"].includes(view)) view="overview";
-  $("source").textContent=personal?s.source:"NSE · Historical prices";
-  $("fresh").textContent=personal?(s.stale?"Stale · ":"")+"Refreshed "+utc(s.refresh):"Data through "+date(s.latest.session);
+  $("source").textContent=personal?s.source:"NSE · 30-day delay";
+  $("fresh").textContent=personal?(s.stale?"Stale · ":"")+"Refreshed "+utc(s.refresh):(s.stale?"Behind · ":"")+"Data through "+date(s.latest.session);
   $("fresh").classList.toggle("stale",s.stale);
   $("section").textContent=titles[view];
   $("title").textContent=s.name;
-  $("caption").textContent=s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST) · "+s.basis:" · Daily close in INR");
+  $("caption").textContent=s.symbol+".NS · "+date(s.latest.session)+(personal?" · daily bar (IST) · "+s.basis:" · Daily close in INR · Eligible through "+date(s.eligible));
   if(personal){
     const warning=s.missing.length?`<p class="notice">Missing NSE sessions · ${s.missing.join(", ")}. Only completed daily bars are shown.</p>`:"";
     const prices=chart("Price and volume",buttons(["Candles","Line"],chartMode,"mode"));
@@ -375,7 +378,7 @@ function render(){
       analytics,
       forecast:()=>m.history.length?`<div class="grid">${chart("Actual vs. predicted · historical replay")}${originalForecast()}</div>`
         +panel("Observed sessions",table(["Input cutoff","Target","Actual","Estimate"],m.history.map(r=>row([r.cutoff,r.target,money(r.actual),money(r.point)])))):originalForecast(),
-      methodology:()=>panel("Private NSE research",`<p>Yahoo Finance daily prices in INR. OHLC is adjusted, volumes are reported. The last close is the latest complete session, with no live quote substitution.</p>
+      methodology:()=>panel("Private NSE research",`<p>${escape(s.source)} · ${escape(s.basis)}. The last close is the latest complete session, with no live quote substitution.</p>
         <p class="line">The original model uses 60 observed sessions and 15 features. The seven-session replay compares estimates with the next observed close. Original training dates and preprocessing provenance are incomplete.</p>
         <p class="line">Provider market timestamp · ${escape(s.market_time)}. This timestamp can be newer than the latest complete daily bar.</p>`)
     };
@@ -388,9 +391,10 @@ function render(){
     analytics, forecast:()=>`<div class="grid">${chart("Actual vs. predicted · backtest")}${forecast()}</div>`+explanation(),
     performance:()=>comparison()+outcomes(), compare:peerView, research, methodology
   };
-  $("content").innerHTML=pages[view]();
+  const gap=s.missing.length?`<p class="notice">Missing delayed sessions · ${s.missing.slice(-6).map(date).join(", ")}. Only verified closes are shown.</p>`:"";
+  $("content").innerHTML=gap+pages[view]();
   const marker=document.querySelector(".track i");
-  const f=data.model.forecast;
+  const f=data.model.projection;
   if(marker) marker.style.left=Math.min(100,Math.max(0,100*(f.point-f.low)/(f.high-f.low||1)))+"%";
   if($("peer")){
     $("peer").value=other.value;

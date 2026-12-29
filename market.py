@@ -94,10 +94,7 @@ HOLIDAYS = pd.to_datetime(
 )
 
 
-class PersonalYahoo:
-    name = "Yahoo Finance · NSE · adjusted daily OHLC"
-    basis = "INR · adjusted OHLC · reported volume"
-
+class NSECalendar:
     def __init__(self, calendar=None):
         if calendar:
             self.days = pd.DatetimeIndex(Path(calendar).read_text().splitlines())
@@ -122,6 +119,11 @@ class PersonalYahoo:
         if not len(future):
             raise ValueError("No verified future trading session")
         return future[0].date()
+
+
+class PersonalYahoo(NSECalendar):
+    name = "Yahoo Finance · NSE · adjusted daily OHLC"
+    basis = "INR · adjusted OHLC · reported volume"
 
     def fetch(self, symbol, stamp):
         import yfinance as yf

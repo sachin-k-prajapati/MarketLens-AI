@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from market import FEATURES, WINDOW, ROOT, indicators
+from market import NSECalendar, FEATURES, WINDOW, ROOT, indicators
 
 MODELS = ("Persistence", "Ridge", "Boosted trees", "Bi-LSTM")
 ARTIFACT = ROOT / "artifacts" / "nse.json"
@@ -145,6 +145,8 @@ def evaluate(bars, artifact, horizon):
     close = bars.Close.reindex(dates).to_numpy()
     validation = dates[horizon:] <= validation_end
     held_out = dates[:-horizon] >= validation_end
+    calendar = NSECalendar().days
+    future = calendar[calendar > dates[-1]]
     result = {}
     for model, (returns, contributions, base) in predict(windows, artifact).items():
         point = close * (1 + returns)
@@ -183,8 +185,8 @@ def evaluate(bars, artifact, horizon):
                 [
                     dict(
                         name=name,
-                        value=windows[-1 - horizon, -1, j],
-                        impact=100 * contributions[-1 - horizon, j],
+                        value=windows[-1, -1, j],
+                        impact=100 * contributions[-1, j],
                     )
                     for j, name in enumerate(FEATURES)
                 ],
@@ -192,6 +194,9 @@ def evaluate(bars, artifact, horizon):
             )
         result[model] = dict(
             forecast=forecast,
+            projection=record(-1, str(future[horizon - 1].date()))
+            if len(future) >= horizon
+            else None,
             metrics=metrics(history),
             history=history,
             calibration=len(residuals),

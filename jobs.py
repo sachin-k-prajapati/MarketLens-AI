@@ -2,14 +2,14 @@
 
 import argparse
 import json
-import os
 import sqlite3
 from contextlib import closing
-from archive import histories, SOURCE
+from archive import histories, SOURCE, END
 
 import pandas as pd
 
-from market import PersonalYahoo, STOCKS, COLUMNS, HORIZONS
+from providers import DailyProvider, private_provider
+from market import STOCKS, COLUMNS, HORIZONS
 from predictor import evaluate, load_artifacts, ARTIFACT
 from store import transaction, sql, migrate, now, personal
 
@@ -28,7 +28,7 @@ def read_bars(db, symbol):
     ).astype(float)
 
 
-def save_bars(db, symbol, bars, stamp):
+def save_bars(db, symbol, bars, stamp, latest=None):
     statement = """INSERT INTO bars VALUES (?,?,?,?,?,?,?)
         ON CONFLICT(symbol,session) DO UPDATE SET open=excluded.open,high=excluded.high,
         low=excluded.low,close=excluded.close,volume=excluded.volume
@@ -57,7 +57,7 @@ def save_bars(db, symbol, bars, stamp):
         "INSERT INTO refreshes VALUES (?,?,?) ON CONFLICT DO NOTHING",
         symbol,
         stamp.isoformat(),
-        bars.index[-1].date().isoformat(),
+        latest or bars.index[-1].date().isoformat(),
     )
 
 
@@ -88,7 +88,7 @@ def create_run(db, symbol, bars, artifact, h):
     )
     sql(
         db,
-        "INSERT INTO evaluations VALUES (?,?,?,?,?)",
+        "INSERT INTO evaluations VALUES (?,?,?,?,?) ON CONFLICT(symbol,version,cutoff) DO UPDATE SET generated=excluded.generated,results=excluded.results",
         symbol,
         version,
         str(cutoff),
@@ -98,9 +98,9 @@ def create_run(db, symbol, bars, artifact, h):
     return results
 
 
-def update(symbol, artifacts):
+def update(symbol, artifacts, provider: DailyProvider | None = None):
     bars = histories()[symbol]
-    cutoff = str(bars.index[-1].date())
+    incoming = provider.fetch(symbol, now())[0] if provider else None
     with transaction(write=True) as db:
         sql(
             db,
@@ -119,24 +119,55 @@ def update(symbol, artifacts):
         existing = read_bars(db, symbol)
         if existing.empty:
             save_bars(db, symbol, bars, now())
-        elif not existing.equals(bars.astype(float)):
+        elif not existing.iloc[: len(bars)].equals(bars.astype(float)):
             raise ValueError("History does not match the pinned research sample")
+        if not existing.empty:
+            bars = existing
+        changed = False
+        if incoming is not None and not incoming.empty:
+            new = incoming.loc[~incoming.index.isin(bars.index)]
+            if not new.empty:
+                combined = pd.concat([bars, new]).sort_index()
+                if combined.Close.pct_change().loc[END:].abs().max() > 0.30:
+                    raise ValueError("Price discontinuity requires manual review")
+                save_bars(db, symbol, new, now(), str(combined.index[-1].date()))
+                changed = True
+                bars = combined
+        cutoff = str(bars.index[-1].date())
         for h in HORIZONS:
             artifact = artifacts[str(h)]
             if artifact["horizon"] != h:
                 raise ValueError("Model horizon mismatch")
-            if not sql(
+            current = sql(
                 db,
-                "SELECT 1 FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
+                "SELECT results FROM evaluations WHERE symbol=? AND version=? AND cutoff=?",
                 symbol,
                 artifact["version"],
                 cutoff,
-            ).fetchone():
+            ).fetchone()
+            if current and "projection" not in next(
+                iter(json.loads(current["results"]).values())
+            ):
+                current = None
+            if changed or not current:
+                # Keep the seed evaluation plus one rolling result per version.
+                # All historical errors are reproduced from the retained observations.
+                if changed and not current:
+                    sql(
+                        db,
+                        "UPDATE evaluations SET cutoff=? WHERE symbol=? AND version=? AND cutoff>? AND cutoff<?",
+                        cutoff,
+                        symbol,
+                        artifact["version"],
+                        END,
+                        cutoff,
+                    )
                 create_run(db, symbol, bars, artifact, h)
     print(symbol, "verified", cutoff, flush=True)
+    return cutoff
 
 
-def refresh_personal(symbol, provider):
+def refresh_personal(symbol, provider: DailyProvider):
     bars, info = provider.fetch(symbol, now())
     stamp = now()
     with transaction(write=True) as db:
@@ -185,7 +216,7 @@ def main():
     if args.command == "migrate":
         return
     private = personal()
-    provider = PersonalYahoo(os.getenv("NSE_CALENDAR")) if private else None
+    provider = private_provider() if private else None
     artifacts = None if private else load_artifacts(ARTIFACT)
     failed = []
     for symbol in [args.symbol] if args.symbol else STOCKS:

@@ -1,6 +1,7 @@
 """Public read-only MarketLens interface."""
 
 from archive import SOURCE, END
+from providers import DelayedNSE, eligible, private_provider, Upstox
 from functools import lru_cache
 import json
 import logging
@@ -12,7 +13,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from jobs import read_bars
-from market import STOCKS, indicators, risk, HORIZONS, PersonalYahoo
+from market import STOCKS, indicators, risk, HORIZONS, NSECalendar
 from predictor import MODELS, load_artifacts
 from research import answer
 from store import now, sql, transaction, quota, personal
@@ -31,6 +32,8 @@ RANGES = (21, 63, 126, 252, 504)
 
 @app.after_request
 def secure(response):
+    if request.path.startswith("/internal/refresh/") and response.status_code == 200:
+        snapshot.cache_clear()
     response.headers.update(
         {
             "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -115,7 +118,7 @@ def snapshot(symbol, minute):
             FROM evaluations e JOIN model_versions m ON m.version=e.version WHERE e.symbol=? AND e.version IN (?,?) AND e.cutoff=?""",
             symbol,
             *versions(),
-            END,
+            str(bars.index[-1].date()) if not bars.empty else END,
         ).fetchall()
     if (
         not refresh
@@ -124,7 +127,7 @@ def snapshot(symbol, minute):
         or {r["horizon"] for r in runs} != set(HORIZONS)
         or any(str(r["cutoff"]) != str(bars.index[-1].date()) for r in runs)
         or refresh["source"] != SOURCE
-        or str(bars.index[-1].date()) != END
+        or bars.index[-1].date() > eligible(now())
     ):
         raise RuntimeError("Data not ready")
     frame = indicators(bars)
@@ -132,7 +135,12 @@ def snapshot(symbol, minute):
     rows["session"] = rows.session.dt.strftime("%Y-%m-%d")
     rows = rows.to_dict("records")
     latest = rows[-1]
-    source = refresh["source"]
+    source = SOURCE if latest["session"] == END else DelayedNSE.name
+    expected = eligible(now())
+    sessions = NSECalendar().days
+    missing = sessions[(sessions > END) & (sessions <= str(expected))].difference(
+        bars.index
+    )
     info = dict(
         symbol=symbol,
         name=STOCKS[symbol],
@@ -140,7 +148,9 @@ def snapshot(symbol, minute):
         basis="Historical daily OHLC · INR",
         refresh=str(refresh["refreshed"]),
         latest=latest,
-        stale=False,
+        stale=latest["session"] < str(expected),
+        eligible=str(expected),
+        missing=missing.strftime("%Y-%m-%d").tolist(),
     )
     models = {}
     for run in runs:
@@ -177,7 +187,7 @@ def parameters(args):
 
 
 def private_snapshot(symbol, days):
-    provider = PersonalYahoo(os.getenv("NSE_CALENDAR"))
+    provider = private_provider()
     with transaction() as db:
         info = sql(
             db,
@@ -227,6 +237,12 @@ def private_replay(symbol, refresh, stale, minute):
     stock, bars, calendar, stamp = private_snapshot(symbol, max(RANGES))
     if stock["refresh"] != refresh or stock["stale"] != stale:
         raise RuntimeError("Data changed during inference")
+    if isinstance(calendar, Upstox):
+        return dict(
+            forecast=None,
+            history=[],
+            reason="Upstox price adjustments have not been validated against the private model scalers.",
+        )
     return replay(symbol, bars, calendar, stamp, stale)
 
 
@@ -268,11 +284,17 @@ def dashboard(args):
     common = close.index.intersection(peer_close.index)[-days:]
     if len(common) < 2:
         raise RuntimeError("Insufficient common sessions")
-    stock = dict(stock, risk=risk(close.loc[common]), rows=rows[-days:])
-    if not close.index[-days:].equals(peer_close.index[-days:]):
-        raise RuntimeError("Comparison sessions differ")
-    peer = dict(peer, risk=risk(peer_close.loc[common]), rows=peer_rows[-days:])
+    stock = dict(stock, risk=risk(close.tail(days)), rows=rows[-days:])
+    peer = dict(peer, risk=risk(peer_close.tail(days)), rows=peer_rows[-days:])
+    common = close.tail(days).index.intersection(peer_close.tail(days).index)
+    for instrument, series in ((stock, close), (peer, peer_close)):
+        instrument["comparison"] = risk(series.loc[common])
+        instrument["comparison"]["close"] = series.loc[common[-1]]
     models = [dict(item) for item in by_horizon[horizon]]
+    if stock["stale"]:
+        for model_data in models:
+            model_data["projection"] = None
+            model_data["explanation"] = []
     selected = next(item for item in models if item["name"] == model)
     return dict(
         stock=stock,
@@ -282,6 +304,7 @@ def dashboard(args):
         days=days,
         horizon=horizon,
         historical=True,
+        common=common.strftime("%Y-%m-%d").tolist(),
     )
 
 
@@ -310,7 +333,7 @@ def predict():
 @app.post("/api/research")
 def research():
     if personal():
-        return jsonify(error="Research disabled during recovery."), 503
+        return jsonify(error="Private data stays on this machine."), 503
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
         return jsonify(error="Cross-site request rejected"), 403
     body = request.get_json()

@@ -94,12 +94,18 @@ def feature_frame(bars):
     return data
 
 
+def infer(model, windows):
+    # Older and newer Keras releases restore a single input differently.
+    inputs = [windows] if isinstance(model.input, list) else windows
+    return model(inputs, training=False).numpy()
+
+
 def replay(symbol, bars, calendar, stamp, stale):
     model, scaler, target = load_model(symbol)
     frame = feature_frame(bars)
     x = scaler.transform(frame.to_numpy())
     windows = np.stack([x[i : i + WINDOW] for i in range(8)])
-    scaled = model(windows, training=False).numpy()
+    scaled = infer(model, windows)
     predicted = target.inverse_transform(scaled).ravel()
     if not np.isfinite(predicted).all() or (predicted <= 0).any():
         raise ValueError("Invalid model output")

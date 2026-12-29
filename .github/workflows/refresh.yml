@@ -1,12 +1,13 @@
-name: Verify NSE archive
+name: Refresh delayed NSE prices
 on:
   schedule:
-    - cron: '19 12 * * 1-5'
+    - cron: '19 12 * * *'
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/refresh.yml]
+    paths: [.github/workflows/refresh.yml, refresh.py]
 permissions:
+  contents: read
   id-token: write
 concurrency:
   group: marketlens-daily
@@ -16,36 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Check stored observations and model versions
-        env:
-          BASE: https://marketlens-ai-sachin.onrender.com
-        shell: python
-        run: |
-          import os, json, urllib.request, urllib.parse, time
-          base = os.environ["BASE"]
-          audience = base + "/internal/refresh"
-          def request(url, token=None, post=False):
-              headers = {"Authorization":"Bearer "+token} if token else {}
-              req = urllib.request.Request(url, headers=headers, method="POST" if post else "GET")
-              with urllib.request.urlopen(req, timeout=90) as res:
-                  return json.load(res)
-          stocks = request(base+"/api/stocks")["stocks"]
-          failed = []
-          for symbol in stocks:
-              for attempt in range(2):
-                  try:
-                      query = urllib.parse.urlencode({"audience":audience})
-                      token = request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]+"&"+query,
-                                      os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
-                      response = request(audience+"/"+urllib.parse.quote(symbol, safe=""),token,True)
-                      if not response.get("verified"):
-                          raise RuntimeError
-                      print(symbol,"verified",flush=True)
-                      break
-                  except Exception as error:
-                      print(symbol, type(error).__name__, getattr(error,"code",""), flush=True)
-                      time.sleep(3)
-              else:
-                  failed.append(symbol)
-          if failed:
-              raise SystemExit("Failed: "+", ".join(failed))
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt duckdb==2.0.1
+      - run: python refresh.py

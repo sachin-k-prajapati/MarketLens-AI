@@ -33,7 +33,15 @@ def connection():
     if personal():
         if os.getenv("DATABASE_URL"):
             raise RuntimeError("Use a separate local database for personal data")
-        path = ROOT / "private" / "nse-adjusted.db"
+        path = (
+            ROOT
+            / "private"
+            / (
+                "upstox.db"
+                if os.getenv("PRIVATE_PROVIDER") == "upstox"
+                else "nse-adjusted.db"
+            )
+        )
         path.parent.mkdir(exist_ok=True)
         db = sqlite3.connect(path, timeout=10)
         db.row_factory = sqlite3.Row

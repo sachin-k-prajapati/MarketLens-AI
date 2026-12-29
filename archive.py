@@ -6,7 +6,7 @@ from hashlib import sha256
 
 import pandas as pd
 
-from market import ROOT, IST, STOCKS, validate, PersonalYahoo
+from market import ROOT, IST, STOCKS, validate, NSECalendar
 
 END = "2026-11-27"
 SOURCE = "StockIQ v3 · NSE daily archive"
@@ -20,13 +20,13 @@ def histories():
         raise ValueError("Archive checksum mismatch")
     raw = pd.read_csv(FILE, parse_dates=["Date"], index_col="Date")
     days = raw.index.unique()
-    if days[-1] != pd.Timestamp(END) or days[-1].date() >= datetime.now(
+    if days[-1] != pd.Timestamp(END) or days[-1].date() > datetime.now(
         IST
     ).date() - timedelta(days=30):
         raise ValueError("Archive date outside research window")
     if set(raw.Symbol) != set(STOCKS) or (raw.Volume <= 0).any():
         raise ValueError("Invalid instrument or volume")
-    calendar = PersonalYahoo().days
+    calendar = NSECalendar().days
     expected = calendar[
         (calendar <= days[-1]) & (calendar != pd.Timestamp("2026-11-08"))
     ]
